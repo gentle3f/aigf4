@@ -132,7 +132,8 @@ test('rejected non-owner session clears timers and old realtime channel', async 
     internal.client = {
         removeChannel: async (value: unknown) => { removed.push(value); },
         auth: {
-            signOut: async () => {
+            signOut: async (options: unknown) => {
+                assert.deepEqual(options, { scope: 'local' });
                 signOutCalls += 1;
                 return { error: null };
             },
@@ -204,7 +205,8 @@ test('manual sign-out tears down timers and realtime only after remote auth sign
             removed.push(value);
         },
         auth: {
-            signOut: async () => {
+            signOut: async (options: unknown) => {
+                assert.deepEqual(options, { scope: 'local' });
                 order.push('remote');
                 assert.equal(internal.pushTimer, 51);
                 assert.equal(internal.pullTimer, 52);

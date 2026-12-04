@@ -463,7 +463,7 @@ export class SupabaseCloudSyncManager {
             && (sessionUserId ? this.session?.user.id === sessionUserId : this.session === null)
         );
         try {
-            const { error } = await this.client.auth.signOut();
+            const { error } = await this.client.auth.signOut({ scope: 'local' });
             if (!signOutTargetIsCurrent()) {
                 if (error) throw new Error(authErrorMessage(error, '登出失敗。'));
                 return;
@@ -772,7 +772,7 @@ export class SupabaseCloudSyncManager {
             if (!this.isCurrentSession(sessionUserId, sessionGeneration)) return;
             let signOutError: unknown = null;
             try {
-                const result = await this.client?.auth.signOut();
+                const result = await this.client?.auth.signOut({ scope: 'local' });
                 signOutError = result?.error || null;
             } catch (error) {
                 signOutError = error;
