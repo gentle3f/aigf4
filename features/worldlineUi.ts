@@ -6,6 +6,8 @@ import { setPersistedAppSetting } from '../appSettings.js';
 import type { RandomMainQuestInput } from '../worldlineRandomQuest.js';
 import {WORLD_TOPICS,ideaToWorldOptions,existingIdeaToWorldOptions,type WorldIdea,type WorldIdeaInput,type ExistingWorldInput,type WorldRecommendationMode,FUSION_STYLES,fusionIdeaToWorldOptions,type FusionWorldInput,type FusionStyle} from '../worldlineQuickStart.js';
 import type { projectWorld } from '../worldLedger.js';
+import type { WorldSource } from '../worldOs.js';
+import {readCanonPatch,applyCanonPatch} from '../worldCanonPatch.js';
 import {
     WORLDLINE_SETTING_KEY,getWorldline,makeWorldline,normalizeWorldline,updateWorldlineRegistry,parseWorldlineRegistry,
     worldlineGenreLabel,buildWorldlineOpening,WORLD_PLAY_MODES,normalizeWorldPlayModes,
@@ -22,6 +24,7 @@ export interface WorldlineUiDeps {
     generateExistingWorldIdeas:(input:ExistingWorldInput)=>Promise<WorldIdea[]>;
     generateFusionWorldIdeas:(input:FusionWorldInput)=>Promise<WorldIdea[]>;
     getWorldLedger:(key:string)=>ReturnType<typeof projectWorld>;
+    getWorldHistory?:(key:string)=>readonly WorldSource[];
     rebuildWorldLedger:(key:string,skipIds:readonly string[])=>Promise<{advanced:number;deferred:string[];issueCount:number}>;
 }
 const genres: Array<[WorldlineGenre,string]>=[
@@ -511,6 +514,23 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
     const summary=element('p','wl-note',
         '以下係世界長期紀錄。你可以改動已確定嘅規則、主線同人物；唔會重新寫你之前嘅聊天紀錄。');
     body.appendChild(summary);
+    if(deps.getWorldHistory){
+        const repairInput=element('input');repairInput.type='file';repairInput.accept='.json,application/json';repairInput.hidden=true;
+        const repairNote=element('p','wl-note');repairNote.setAttribute('aria-live','polite');
+        const repairButton=actionButton('匯入正史校訂（不改聊天）',()=>repairInput.click());
+        repairInput.onchange=()=>{const f=repairInput.files?.[0];repairInput.value='';if(!f)return;
+            void(async()=>{try{
+                if(f.size>200000)throw Error('正史校訂檔過大');
+                const patch=readCanonPatch(await f.text());const current=read(key);if(!current||!deps.getWorldHistory)throw Error('找不到世界設定');
+                applyCanonPatch(current,deps.getWorldHistory(key),patch);
+                if(!window.confirm(patch.summary+'\n\n只修訂目前世界紀錄及人物名冊，不改原始聊天、Ledger 或其他世界。確定套用？'))return;
+                const latest=read(key);if(!latest)throw Error('找不到世界設定');
+                const updated=applyCanonPatch(latest,deps.getWorldHistory(key),patch);
+                save(key,updated);deps.afterWorldlineChange();dialog.close();openManage(deps,key,updated);
+            }catch(e){repairNote.textContent=e instanceof Error?e.message:'校訂失敗，未修改資料';}})();
+        };
+        body.append(repairButton,repairInput,repairNote);
+    }
     const getModes=playModePicker(body,world.playModes);
     const modeNotice=element('p','wl-note');modeNotice.setAttribute('aria-live','polite');
     body.append(actionButton('儲存玩法模式',()=>{
@@ -546,9 +566,10 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
         const categories=[
             ['當前人物與世界狀態',state.current],
             ['未完成研究／故事線',state.open],
-            ['已標記完成',state.current.filter(x=>['thread','research','goal','faction'].includes(x.kind)&&x.state==='resolved')],
-            ['假設、計劃及未證實說法',state.uncertain],
+            ['已標記完成',state.closed],
+            ['現有假設、計劃及未證實說法',state.currentUncertain],
             ['衝突：保留原有資料，待核對',state.conflicts],
+            ['已封存舊設定（只供歷史核對）',state.archived],
             ['歷史事件紀錄',state.timeline],
         ] as const;
         for(const [label,items] of categories){

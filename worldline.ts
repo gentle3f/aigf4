@@ -61,6 +61,7 @@ export interface Worldline {
     paused: boolean;
     blindOpeningQuest?: string;
     playModes?: WorldPlayMode[];
+    canonArchived?: string[];
 }
 export type WorldlineRecord = { updatedAt: number; world: Worldline | null };
 export type WorldlineRegistry = {
@@ -132,6 +133,7 @@ export const normalizeWorldline = (input: Worldline): Worldline => {
         createdAt:stamp(input.createdAt), updatedAt:stamp(input.updatedAt),
         paused:input.paused===true,
         ...(normalizeWorldPlayModes(input.playModes).length?{playModes:normalizeWorldPlayModes(input.playModes)}:{}),
+        ...(Array.isArray(input.canonArchived)&&input.canonArchived.length?{canonArchived:[...new Set(input.canonArchived.filter(v=>typeof v==='string'&&v.length<=500&&v.length>0))].slice(0,512)}:{}),
         ...(clean(input.blindOpeningQuest,550)?{blindOpeningQuest:clean(input.blindOpeningQuest,550)}:{}),
     };
 };
@@ -305,7 +307,8 @@ export const WORLDLINE_FIXED_CONTRACT=[
         '- Romance and adult intimacy are optional narrative paths and can influence loyalties and story consequences, but characters do not exist solely to serve the protagonist.',
         '- Preserve the existing characters, speech styles and memories if this world is attached to an existing group. They may acquire new in-world identities without erasing their existing selves.',
         '- The original world panel stores the initial premise and explicit player edits; placeholder or stale progress fields are not evidence of current conditions. The source-linked World OS ledger and newest explicit story events describe actual changes. Preserve explicit player corrections. Never claim an invented event has already been verified or saved.',
-        '- When the scene naturally warrants it, have the setting or an NPC initiate change without waiting for a special random-event button. Quiet chapters are also valuable.',
+        '- Maintain a causal world beyond the player. After a confirmed victory, close that arc; do not recycle defeated opponents or expired countdowns as if they were new. Let independent factions react to the actual consequences, pursue conflicting objectives and discover opportunities. Introduce genuinely new pressure through existing leads or plausible new actors, not automatic power escalation. Quiet chapters remain possible; respect deliberate player choices.',
+        '- Preserve character identity: distinguish established profession, skills, tastes, private knowledge and goals from one-off scene details. New abilities or lasting interests need an actual acquisition or development event, never a convenient unexplained change. Explicit player corrections take priority over conflicting old recall.',
         '- Reply in natural Traditional Chinese, reflect the user\'s stated language style, and keep a clear distinction between narration, in-world dialogue and optional system notifications.',
 ].join('\n');
 export const buildWorldlineVariablePrompt=(world:Worldline):string=>{
@@ -317,13 +320,13 @@ export const buildWorldlineVariablePrompt=(world:Worldline):string=>{
         `Protagonist: ${world.protagonist}; current abilities: ${world.ability}.`,
         `World constraints and established rules: ${world.worldRules||'Unresolved; introduce coherent rules as the fiction develops.'}`,
         `Golden finger / system: ${world.goldenFinger}. Its known rules: ${world.goldenFingerRule}.`,
-        `Main storyline: ${world.mainQuest}. Progress so far: ${world.questProgress}.`,
+        `Original long-term storyline: ${world.mainQuest}. Latest manually confirmed checkpoint: ${world.questProgress}. Treat the original premise as history where overtaken by events; never restart it simply because its initial objective is still written here.`,
         `Story pacing: ${world.tone==='free'?'OPEN-WORLD: do not force quests; background factions/NPCs continue acting.':'SERIALIZED STORY: maintain a meaningful long arc, foreshadowing and real stakes, but never railroad the player.'}`,
         ...[buildWorldPlayModePrompt(world)].filter(Boolean),
         `Relationship mode: ${world.relationshipMode==='adult'?'adult fiction involving adults only; romantic/intimate relationships can intersect the main plot without reducing NPCs to rewards':'normal romance and relationships as appropriate to context'}.`,
         'Inventory / treasures:',short(world.inventory,16),
         'Unresolved subplot and faction pressures:',short(world.threads,10),
-        'Player-confirmed durable world facts (do not silently contradict):',short(world.facts,15),
+        'Player-confirmed canon checkpoint and historical anchors (correct old summaries; current conditions may change only through later established events):',short(world.facts,32),
         'Recurring NPCs (have their own goals; do not automatically join the fixed chat cast):',
         ...(world.npcs.length?world.npcs.slice(-15).map(n=>`- ${n.name}: ${n.role}; wants ${n.motivation}; connection: ${n.relationship}.`):['- Not established yet; introduce characters only when a plausible scene calls for them.']),
         'Recent timeline (summarized excerpts, not canonical verified facts):',

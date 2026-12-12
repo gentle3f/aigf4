@@ -1922,7 +1922,7 @@ const digestVpsWorld=async(key:string,history=memoryManager.peekChatHistory(key)
     const world=readVpsWorld(key);
     if(!world)return undefined;
     const {fixedPrompt,variableOverride}=readFullPromptSettings(localStorage,key);
-    return digestWorldlineContext(world,projectWorld(localStorage.getItem(WORLD_LEDGER_KEY),key,history),{director:readDirector(localStorage,key),fixedPrompt,variableOverride});
+    return digestWorldlineContext(world,projectWorld(localStorage.getItem(WORLD_LEDGER_KEY),key,history,world.canonArchived),{director:readDirector(localStorage,key),fixedPrompt,variableOverride});
 };
 const checkWorldlineTurnContext=async(t:TurnIdentity,history=memoryManager.peekChatHistory(t.conversationKey))=>{
     if(await digestVpsWorld(t.conversationKey,history)!==t.worldDigest)throw Error('WORLDLINE_CONTEXT_CHANGED');
@@ -6778,7 +6778,7 @@ const getActiveWorldline = (conversationKey: string,repair=true) => {
 const buildWorldlinePromptParts = (key:string,query:string,director?:DirectorPreferences):Worldline2PromptParts => {
     const world=getActiveWorldline(key);
     if(!world)return {fixed:'',variable:'',turn:0};
-    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(localStorage.getItem(WORLD_LEDGER_KEY),key,memoryManager.peekChatHistory(key),query),formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
+    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(localStorage.getItem(WORLD_LEDGER_KEY),key,memoryManager.peekChatHistory(key),query,10000,world.canonArchived),formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
 };
 const buildWorldlineRuntimeContext = (key:string,query:string,director?:DirectorPreferences) => {
     const world=getActiveWorldline(key);
@@ -10721,7 +10721,8 @@ const openWorldline = async (source: 'new' | 'current' = 'current') => {
                 }, 65_000);
                 return normalizeRandomMainQuest(result.text);
             },
-            getWorldLedger: key => projectWorld(localStorage.getItem(WORLD_LEDGER_KEY), key, memoryManager.peekChatHistory(key)),
+            getWorldLedger: key => projectWorld(localStorage.getItem(WORLD_LEDGER_KEY), key, memoryManager.peekChatHistory(key),getWorldline(localStorage.getItem(WORLDLINE_SETTING_KEY),key)?.canonArchived),
+            getWorldHistory: key => memoryManager.peekChatHistory(key),
             rebuildWorldLedger: (key,skipIds) => syncWorldLedger(key,false,skipIds),
             afterWorldlineChange: () => {
                 renderPersonaList();
