@@ -105,5 +105,5 @@ test('runtime guidance maintains focus without inventing a time freeze or overri
  assert.equal(compilePlayerPace(h,'研究結束，回到主線'),'');
  assert.equal(compilePlayerPace([row('user','直接跳過三個月'),row('model','三個月後')]),'');
  const app=readFileSync(new URL('../index.tsx',import.meta.url),'utf8');
- assert.match(app,/compilePlayerPace\(memoryManager\.peekChatHistory\(key\),query\),formatDirector\(director\)/);
+ assert.match(app,/compilePlayerPace\(history,query\),experimental,formatDirector\(director\)/);
 });

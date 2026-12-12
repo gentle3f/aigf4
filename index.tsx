@@ -47,6 +47,7 @@ import { WORLDLINE_SETTING_KEY, getWorldline, recordWorldlineTurn, reconcileWorl
 import { buildWorldReadModel, compileWorldRecall } from './worldOs.js';
 import {projectCanonMemories} from './worldMemoryCanon.js';
 import {compilePlayerPace} from './worldPacingLab.js';
+import {experimentalWorldEnabled,compileExperimentalWorld} from './worldExperimentalStrategy.js';
 import { recordWorldResearch, captureResearchMessages, researchText, type ResearchContext } from './worldResearch.js';
 import { WORLD_LEDGER_KEY, appendWorldBatches, buildRecoverableWorldExtractionMessages, compileWorldLedger, recoverWorldExtraction, pendingWorldSources, projectWorld, selectWorldBatch } from './worldLedger.js';
 import { GROUP_V2_OWNER_PERSONAL_GUIDANCE, isGroupV2PersonalTrialEnabled, normalizeGroupV2OwnerReply, setGroupV2PersonalTrialEnabled } from './groupV2PersonalTrial.js';
@@ -6780,7 +6781,13 @@ const getActiveWorldline = (conversationKey: string,repair=true) => {
 const buildWorldlinePromptParts = (key:string,query:string,director?:DirectorPreferences):Worldline2PromptParts => {
     const world=getActiveWorldline(key);
     if(!world)return {fixed:'',variable:'',turn:0};
-    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(localStorage.getItem(WORLD_LEDGER_KEY),key,memoryManager.peekChatHistory(key),query,10000,world.canonArchived),compilePlayerPace(memoryManager.peekChatHistory(key),query),formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
+    const history=memoryManager.peekChatHistory(key);
+    const rawLedger=localStorage.getItem(WORLD_LEDGER_KEY);
+    let experimental='';
+    if(experimentalWorldEnabled(localStorage,key)){
+        try{experimental=compileExperimentalWorld(history,projectWorld(rawLedger,key,history,world.canonArchived),query);}catch(error){console.warn('Experimental strategy skipped:',error);}
+    }
+    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(rawLedger,key,history,query,10000,world.canonArchived),compilePlayerPace(history,query),experimental,formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
 };
 const buildWorldlineRuntimeContext = (key:string,query:string,director?:DirectorPreferences) => {
     const world=getActiveWorldline(key);

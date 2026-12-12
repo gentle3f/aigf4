@@ -7,6 +7,7 @@ import type { RandomMainQuestInput } from '../worldlineRandomQuest.js';
 import {WORLD_TOPICS,ideaToWorldOptions,existingIdeaToWorldOptions,type WorldIdea,type WorldIdeaInput,type ExistingWorldInput,type WorldRecommendationMode,FUSION_STYLES,fusionIdeaToWorldOptions,type FusionWorldInput,type FusionStyle} from '../worldlineQuickStart.js';
 import type { projectWorld } from '../worldLedger.js';
 import {formatDuration,simulateLivingWorld} from '../worldLivingSimulation.js';
+import {experimentalWorldEnabled,setExperimentalWorldEnabled} from '../worldExperimentalStrategy.js';
 import type { WorldSource,WorldObservation } from '../worldOs.js';
 import {readCanonPatch,applyCanonPatch} from '../worldCanonPatch.js';
 import {
@@ -538,6 +539,18 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
     body.append(actionButton('儲存玩法模式',()=>{
         try{const current=read(key);if(!current)throw Error('找不到世界設定');save(key,{...current,playModes:getModes()});world.playModes=getModes();deps.afterWorldlineChange();modeNotice.textContent='已保存，新玩法由下一回合開始。';}catch(e){modeNotice.textContent=e instanceof Error?e.message:'儲存失敗';}
     }),modeNotice);
+    const experiment=element('div','wl-cast-body');
+    experiment.append(element('h3','','Experimental Engine 2.0'));
+    const experimentStatus=element('p','wl-note');experimentStatus.setAttribute('aria-live','polite');
+    const experimentButton=actionButton('',()=>{
+        try{setExperimentalWorldEnabled(localStorage,key,!experimentalWorldEnabled(localStorage,key));renderExperiment();}catch(e){experimentStatus.textContent=e instanceof Error?e.message:'切換失敗';}
+    });
+    function renderExperiment(){
+        const on=experimentalWorldEnabled(localStorage,key);
+        experimentButton.textContent=on?'關閉 Experimental Engine 2.0':'開啟 Experimental Engine 2.0';
+        experimentStatus.textContent=(on?'已開啟：下一次生成使用實驗策略建議。':'已關閉：使用原有旁白。')+' 只適用於此裝置、此世界；不會改動存檔或增加模型調用。';
+    }
+    renderExperiment();experiment.append(experimentButton,experimentStatus);body.append(experiment);
     const os=element('details','wl-cast');
     os.open=true;
     os.appendChild(element('summary','','World OS · 世界百科與歷史重建'));
