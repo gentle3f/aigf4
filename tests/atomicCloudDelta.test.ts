@@ -273,3 +273,40 @@ test('V4 group workflow admission remains durable after lost acknowledgement',as
  f.online();assert.equal(await f.x.pushLocalToCloud(),true);assert.deepEqual(f.rpcCalls,['wetapp_accept_generation_v4']);
  assert.equal(await pendingAtomicJournal(uid),null);
 });
+
+test('confirmed conversation metadata is omitted without losing message changes or deletions',()=>{
+ const old=[{conversation_key:'a',title:'A',kind:'persona'},{conversation_key:'b',title:'B',kind:'room'},{conversation_key:'c',title:'C',kind:'room'}];
+ const current=[old[0],{...old[1],title:'Renamed'},{conversation_key:'d',title:'New',kind:'persona'}];
+ const msg={conversation_key:'a',message_id:'x',position:0,role:'user',speaker_id:null,content:{text:'new'},created_at_ms:1};
+ const delta=planAtomicDelta(current,[msg],{'a\u0000x':'new'},{'a\u0000x':'old','c\u0000y':'old'},{a:'1',b:'1',c:'1'},old);
+ assert.deepEqual(delta.conversations,current.slice(1));
+ assert.deepEqual(delta.messages,[msg]);
+ assert.deepEqual(delta.remove_conversations,['c']);assert.deepEqual(delta.remove_messages,[]);
+ assert.equal(planAtomicDelta(current,[msg],{}, {},{a:'1',b:'1',c:'1'}).conversations.length,3);
+});
+async function unchangedFixture(uid:string){
+ const f=await fixture(uid);
+ const local=f.x.collectLocalMessages();
+ await saveAtomicBaseline(uid,7,{...mergeBaseIndex(uid,7,{conversations:local.conversations,messages:local.messages,payload}),[messageIndex]:local.hashes});
+ return f;
+}
+test('identical confirmed snapshot skips the write and retains the same durable baseline',async()=>{
+ const uid='atomic-noop-exact',f=await unchangedFixture(uid);
+ assert.equal(await f.x.pushLocalToCloud(),true);
+ assert.deepEqual(f.calls,[]);assert.equal(await readAtomicBaseline(uid),7);
+ assert.equal(await pendingAtomicJournal(uid),null);assert.equal(f.m.has(pending),false);
+});
+test('unchanged snapshot cannot clear pending after a racing remote head or local edit',async()=>{
+ const f=await unchangedFixture('atomic-noop-racing-head');let reads=0;
+ f.x.readCloudStateHead=async()=>({revision:++reads===1?7:8,sourceDeviceId:'other'});
+ assert.equal(await f.x.pushLocalToCloud(),false);assert.deepEqual(f.calls,[]);assert.equal(f.m.get(pending),'true');
+ const g=await unchangedFixture('atomic-noop-racing-local');reads=0;
+ g.x.readCloudStateHead=async()=>{if(++reads===2)g.x.atomicLocalEpoch++;return {revision:7,sourceDeviceId:'device'};};
+ assert.equal(await g.x.pushLocalToCloud(),false);assert.deepEqual(g.calls,[]);assert.equal(g.m.get(pending),'true');
+});
+test('state-only edit is still written even with unchanged messages and metadata',async()=>{
+ const uid='atomic-noop-state-change',f=await unchangedFixture(uid);
+ f.x.buildStatePayload=async()=>({...payload,appSettings:{veniceImageSeed:'123'}});
+ f.x.client.rpc=async(_name:string,req:any)=>{f.calls.push('POST');assert.equal(req.delta.conversations.length,0);assert.equal(req.delta.messages.length,0);assert.equal(req.new_payload.appSettings.veniceImageSeed,'123');return {data:8,error:null};};
+ assert.equal(await f.x.pushLocalToCloud(),true);assert.deepEqual(f.calls,['GET','POST']);assert.equal(await readAtomicBaseline(uid),8);
+});
