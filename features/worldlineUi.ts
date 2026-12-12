@@ -6,6 +6,7 @@ import { setPersistedAppSetting } from '../appSettings.js';
 import type { RandomMainQuestInput } from '../worldlineRandomQuest.js';
 import {WORLD_TOPICS,ideaToWorldOptions,existingIdeaToWorldOptions,type WorldIdea,type WorldIdeaInput,type ExistingWorldInput,type WorldRecommendationMode,FUSION_STYLES,fusionIdeaToWorldOptions,type FusionWorldInput,type FusionStyle} from '../worldlineQuickStart.js';
 import type { projectWorld } from '../worldLedger.js';
+import {formatDuration,simulateLivingWorld} from '../worldLivingSimulation.js';
 import type { WorldSource,WorldObservation } from '../worldOs.js';
 import {readCanonPatch,applyCanonPatch} from '../worldCanonPatch.js';
 import {
@@ -548,12 +549,26 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
     const subjectFilter=element('select','wl-input');
     subjectFilter.setAttribute('aria-label','依人物／研究項目篩選');
     const rows=element('div','wl-cast-body');
+    const livingPanel=element('details','wl-chronicle');
+    livingPanel.append(element('summary','','活世界・時間與行動排程（劇情線索）'));
+    const livingRows=element('div','wl-cast-body');livingPanel.append(livingRows);
     let stopped=false;
     let rebuilding=false;
     let sectionClosed=false;
     dialog.addEventListener('close',()=>{stopped=true;sectionClosed=true;},{once:true});
     const renderOs=()=>{
         const state=deps.getWorldLedger(key);
+        if(deps.getWorldHistory){
+            const sim=simulateLivingWorld(deps.getWorldHistory(key),state);
+            const clockText=sim.ticks.length?sim.ticks.map(t=>formatDuration(t)).slice(-8).join('、'):'尚無可確認的現世時間推進';
+            livingRows.replaceChildren(element('p','wl-note','已辨識 '+sim.ticks.length+' 次現世時間變化；最近：'+clockText+'。非絕對日期；未知時間不作推算。'),element('p','wl-note','行動排程只代表客觀時間條件或已知目標，並非已發生事件。'));
+            if(sim.scene)livingRows.append(element('p','wl-note','最新場景時間：'+sim.scene.label+'（原文 #'+(sim.scene.position+1)+'；非全世界日期）'));
+            for(const a of sim.agenda.slice(0,20)){
+                const label=a.status==='due'?'已到行動時間':a.status==='waiting'?'尚待 '+formatDuration({amount:a.remaining!,unit:a.delay!.unit}):a.status==='unclocked'?'時間未能確定':'獨立目標';
+                livingRows.append(element('p','',label+' · '+a.actor+'：'+a.goal+'（原文 #'+(a.position+1)+'）'));
+            }
+            if(!sim.agenda.length)livingRows.append(element('p','wl-note','未有足夠證據建立勢力排程。'));
+        }
         osStatus.textContent='已完整分析 '+state.processed+' / '+state.total+' 則原始訊息；'+(state.partial?'另有 '+state.partial+' 則已保存部分證據，待補核；':'')+state.current.length+' 項狀態，'+state.open.length+' 項尚未標記完成的紀錄（不等於獨立任務），'+state.conflicts.length+' 項待核對衝突。';
         const query=search.value.trim().normalize('NFKC').toLocaleLowerCase();
         const previousSubject=subjectFilter.value;
@@ -636,7 +651,7 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
     });
     search.addEventListener('input',renderOs);
     subjectFilter.addEventListener('change',renderOs);
-    os.append(osStatus,rebuild,search,subjectFilter,rows);
+    os.append(osStatus,rebuild,livingPanel,search,subjectFilter,rows);
     body.appendChild(os);
     renderOs();
     const chapter=control(body,'章節','input',world.chapter);
