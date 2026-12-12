@@ -1383,7 +1383,7 @@ export class SupabaseCloudSyncManager {
                         download:async path=>{const r=await client.storage.from(STORAGE_BUCKET).download(path);if(r.error||!r.data)throw r.error||Error('ATOMIC_MEDIA_DOWNLOAD_FAILED');return r.data;}
                     },assertCurrent);
                     const {conversations,messages,hashes}=this.collectLocalMessages(uid);
-                    const delta=planAtomicDelta(conversations,messages,hashes,oldMessages,oldConversations);
+                    const delta=planAtomicDelta(conversations,messages,hashes,oldMessages,oldConversations,admission?undefined:base.conversations);
                     // A historical V4 marker already in the confirmed baseline is not a new draft.
                     // JSONB key order can change a legacy hash; avoid resubmitting identical rows.
                     const oldMarked=new Map(base.messages.filter(m=>Object.hasOwn(m.content,'vpsServerGeneration')).map(m=>[this.messageIndexKey(m),m]));
@@ -1391,6 +1391,18 @@ export class SupabaseCloudSyncManager {
                     if(mediaDelta.upsert.length||mediaDelta.remove.length)delta.media=mediaDelta;
                     assertServerGenerationDelta(delta,admission);
                     if(this.atomicLocalEpoch!==epoch)throw Error('ATOMIC_LOCAL_SNAPSHOT_CHANGED');
+                    // Pending UI events are not proof of a changed durable snapshot.
+                    // Skip only after exact base equality, no media or row edits, and a fresh head check.
+                    if(!admission&&!delta.conversations.length&&!delta.messages.length&&!delta.remove_messages.length&&!delta.remove_conversations.length&&!delta.media&&equalMergeSnapshot({conversations,messages,payload},base)){
+                        const latest=await this.readCloudStateHead(uid,generation);assertCurrent();
+                        if(this.atomicLocalEpoch!==epoch)throw Error('ATOMIC_LOCAL_SNAPSHOT_CHANGED');
+                        if(latest.revision!==baseline){followup=true;throw Error('ATOMIC_CONFLICT_REVIEW_REQUIRED：雲端版本已改變。');}
+                        this.lastObservedCloudStateRevision=baseline;
+                        this.setPullRecoveryRequired(false);
+                        localStorage.removeItem(PENDING_KEY);
+                        this.markSynced('本機與雲端資料相同，毋須重複寫入。');
+                        return true;
+                    }
                     journal=await prepareAtomicJournal(uid,{expected_revision:baseline,new_payload:payload,delta,device:this.deviceId},{
                         [MESSAGE_INDEX_KEY]:hashes,
                         [CONVERSATION_INDEX_KEY]:Object.fromEntries(conversations.map(c=>[c.conversation_key,'1'])),
