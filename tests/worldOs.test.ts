@@ -52,7 +52,7 @@ test('large history produces a bounded prompt and no mutations',()=>{
 });
 test('Worldline narrator receives actual saved memory and bypasses automatic NPC promotion',()=>{
  const app=readFileSync(new URL('../index.tsx',import.meta.url),'utf8');
- assert.match(app,/compileWorldRecall\(buildWorldReadModel\(memoryManager\.peekChatHistory\(conversationKey\), persona\.memories \|\| \[\]\)/);
+ assert.match(app,/compileWorldRecall\(buildWorldReadModel\(memoryManager\.peekChatHistory\(conversationKey\), projectCanonMemories\(persona\.memories \|\| \[\]/);
  assert.match(app,/request\.mode === 'character' && !getActiveWorldline\(request\.conversationKey, false\) && !isWorldlineNarrator\(request\)\) \{\s*const proposals = createObservedNpcPromotionProposals/);
  assert.match(app,/const narrator = isWorldlineNarrator\(request\)/);
 });

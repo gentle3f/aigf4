@@ -6,7 +6,7 @@ import { setPersistedAppSetting } from '../appSettings.js';
 import type { RandomMainQuestInput } from '../worldlineRandomQuest.js';
 import {WORLD_TOPICS,ideaToWorldOptions,existingIdeaToWorldOptions,type WorldIdea,type WorldIdeaInput,type ExistingWorldInput,type WorldRecommendationMode,FUSION_STYLES,fusionIdeaToWorldOptions,type FusionWorldInput,type FusionStyle} from '../worldlineQuickStart.js';
 import type { projectWorld } from '../worldLedger.js';
-import type { WorldSource } from '../worldOs.js';
+import type { WorldSource,WorldObservation } from '../worldOs.js';
 import {readCanonPatch,applyCanonPatch} from '../worldCanonPatch.js';
 import {
     WORLDLINE_SETTING_KEY,getWorldline,makeWorldline,normalizeWorldline,updateWorldlineRegistry,parseWorldlineRegistry,
@@ -25,6 +25,7 @@ export interface WorldlineUiDeps {
     generateFusionWorldIdeas:(input:FusionWorldInput)=>Promise<WorldIdea[]>;
     getWorldLedger:(key:string)=>ReturnType<typeof projectWorld>;
     getWorldHistory?:(key:string)=>readonly WorldSource[];
+    getWorldMemories?:(key:string)=>readonly WorldObservation[];
     rebuildWorldLedger:(key:string,skipIds:readonly string[])=>Promise<{advanced:number;deferred:string[];issueCount:number}>;
 }
 const genres: Array<[WorldlineGenre,string]>=[
@@ -522,10 +523,10 @@ const openManage=(deps:WorldlineUiDeps,key:string,world:Worldline)=>{
             void(async()=>{try{
                 if(f.size>200000)throw Error('正史校訂檔過大');
                 const patch=readCanonPatch(await f.text());const current=read(key);if(!current||!deps.getWorldHistory)throw Error('找不到世界設定');
-                applyCanonPatch(current,deps.getWorldHistory(key),patch);
-                if(!window.confirm(patch.summary+'\n\n只修訂目前世界紀錄及人物名冊，不改原始聊天、Ledger 或其他世界。確定套用？'))return;
+                applyCanonPatch(current,deps.getWorldHistory(key),patch,deps.getWorldMemories?.(key)||[]);
+                if(!window.confirm(patch.summary+'\n\n只修訂目前世界紀錄、人物名冊及長期記憶召回版本，保留原始聊天和舊記憶。確定套用？'))return;
                 const latest=read(key);if(!latest)throw Error('找不到世界設定');
-                const updated=applyCanonPatch(latest,deps.getWorldHistory(key),patch);
+                const updated=applyCanonPatch(latest,deps.getWorldHistory(key),patch,deps.getWorldMemories?.(key)||[]);
                 save(key,updated);deps.afterWorldlineChange();dialog.close();openManage(deps,key,updated);
             }catch(e){repairNote.textContent=e instanceof Error?e.message:'校訂失敗，未修改資料';}})();
         };

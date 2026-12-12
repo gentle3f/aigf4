@@ -2,6 +2,7 @@
  * Worldline is a GAME MODE attached to an existing conversation, not a rewrite
  * of the chat or a separate competing database.
  */
+import {normalizeCanonMemoryEdits,type CanonMemoryEdit} from './worldMemoryCanon.js';
 export const WORLDLINE_SETTING_KEY = 'aigf4WorldlineRegistryV1';
 export const WORLDLINE_SCHEMA = 'aigf-worldline-registry-v1';
 export type WorldlineGenre = 'xianxia' | 'isekai' | 'system' | 'rebirth' | 'apocalypse' | 'fantasy' | 'custom';
@@ -62,6 +63,7 @@ export interface Worldline {
     blindOpeningQuest?: string;
     playModes?: WorldPlayMode[];
     canonArchived?: string[];
+    canonMemoryEdits?: CanonMemoryEdit[];
 }
 export type WorldlineRecord = { updatedAt: number; world: Worldline | null };
 export type WorldlineRegistry = {
@@ -133,6 +135,7 @@ export const normalizeWorldline = (input: Worldline): Worldline => {
         createdAt:stamp(input.createdAt), updatedAt:stamp(input.updatedAt),
         paused:input.paused===true,
         ...(normalizeWorldPlayModes(input.playModes).length?{playModes:normalizeWorldPlayModes(input.playModes)}:{}),
+        ...(normalizeCanonMemoryEdits(input.canonMemoryEdits).length?{canonMemoryEdits:normalizeCanonMemoryEdits(input.canonMemoryEdits)}:{}),
         ...(Array.isArray(input.canonArchived)&&input.canonArchived.length?{canonArchived:[...new Set(input.canonArchived.filter(v=>typeof v==='string'&&v.length<=500&&v.length>0))].slice(0,512)}:{}),
         ...(clean(input.blindOpeningQuest,550)?{blindOpeningQuest:clean(input.blindOpeningQuest,550)}:{}),
     };

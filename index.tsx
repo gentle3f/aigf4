@@ -45,6 +45,7 @@ import { initializeCloudBackupState } from './cloudBackupState.js';
 import { createComposerAutoSize } from './composerAutoSize.js';
 import { WORLDLINE_SETTING_KEY, getWorldline, recordWorldlineTurn, reconcileWorldlineChronicle, updateWorldlineRegistry, buildWorldlinePrompt, buildWorldlineVariablePrompt, WORLDLINE_FIXED_HEADER, WORLDLINE_FIXED_CONTRACT } from './worldline.js';
 import { buildWorldReadModel, compileWorldRecall } from './worldOs.js';
+import {projectCanonMemories} from './worldMemoryCanon.js';
 import { recordWorldResearch, captureResearchMessages, researchText, type ResearchContext } from './worldResearch.js';
 import { WORLD_LEDGER_KEY, appendWorldBatches, buildRecoverableWorldExtractionMessages, compileWorldLedger, recoverWorldExtraction, pendingWorldSources, projectWorld, selectWorldBatch } from './worldLedger.js';
 import { GROUP_V2_OWNER_PERSONAL_GUIDANCE, isGroupV2PersonalTrialEnabled, normalizeGroupV2OwnerReply, setGroupV2PersonalTrialEnabled } from './groupV2PersonalTrial.js';
@@ -6145,7 +6146,7 @@ const buildChatSystemPrompt = (
             'Maintain living factions, major quests, golden-finger abilities, consequences, relationships, secrets and time continuity. Never reduce the story to a rigid list of options.',
             'The attached Worldline system state is the source of persistent world rules and confirmed facts; invent new unconfirmed details freely without overwriting canon.',
             `World director voice: ${persona.prompt}`,
-            compileWorldRecall(buildWorldReadModel(memoryManager.peekChatHistory(conversationKey), persona.memories || []), latestUserMessage),
+            compileWorldRecall(buildWorldReadModel(memoryManager.peekChatHistory(conversationKey), projectCanonMemories(persona.memories || [],memoryManager.peekChatHistory(conversationKey),getWorldline(localStorage.getItem(WORLDLINE_SETTING_KEY),conversationKey)?.canonMemoryEdits)), latestUserMessage),
             formatSessionMemoryPrompt(conversationKey),
             narratorWardrobe,
         ].filter(Boolean).join('\n\n');
@@ -10723,6 +10724,7 @@ const openWorldline = async (source: 'new' | 'current' = 'current') => {
             },
             getWorldLedger: key => projectWorld(localStorage.getItem(WORLD_LEDGER_KEY), key, memoryManager.peekChatHistory(key),getWorldline(localStorage.getItem(WORLDLINE_SETTING_KEY),key)?.canonArchived),
             getWorldHistory: key => memoryManager.peekChatHistory(key),
+            getWorldMemories: key => memoryManager.getPersona(key)?.memories || [],
             rebuildWorldLedger: (key,skipIds) => syncWorldLedger(key,false,skipIds),
             afterWorldlineChange: () => {
                 renderPersonaList();
