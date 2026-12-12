@@ -46,6 +46,7 @@ import { createComposerAutoSize } from './composerAutoSize.js';
 import { WORLDLINE_SETTING_KEY, getWorldline, recordWorldlineTurn, reconcileWorldlineChronicle, updateWorldlineRegistry, buildWorldlinePrompt, buildWorldlineVariablePrompt, WORLDLINE_FIXED_HEADER, WORLDLINE_FIXED_CONTRACT } from './worldline.js';
 import { buildWorldReadModel, compileWorldRecall } from './worldOs.js';
 import {projectCanonMemories} from './worldMemoryCanon.js';
+import {compilePlayerPace} from './worldPacingLab.js';
 import { recordWorldResearch, captureResearchMessages, researchText, type ResearchContext } from './worldResearch.js';
 import { WORLD_LEDGER_KEY, appendWorldBatches, buildRecoverableWorldExtractionMessages, compileWorldLedger, recoverWorldExtraction, pendingWorldSources, projectWorld, selectWorldBatch } from './worldLedger.js';
 import { GROUP_V2_OWNER_PERSONAL_GUIDANCE, isGroupV2PersonalTrialEnabled, normalizeGroupV2OwnerReply, setGroupV2PersonalTrialEnabled } from './groupV2PersonalTrial.js';
@@ -6779,7 +6780,7 @@ const getActiveWorldline = (conversationKey: string,repair=true) => {
 const buildWorldlinePromptParts = (key:string,query:string,director?:DirectorPreferences):Worldline2PromptParts => {
     const world=getActiveWorldline(key);
     if(!world)return {fixed:'',variable:'',turn:0};
-    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(localStorage.getItem(WORLD_LEDGER_KEY),key,memoryManager.peekChatHistory(key),query,10000,world.canonArchived),formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
+    return {fixed:[WORLDLINE_FIXED_HEADER,WORLDLINE_FIXED_CONTRACT].join('\n'),variable:[buildWorldlineVariablePrompt(world),compileWorldLedger(localStorage.getItem(WORLD_LEDGER_KEY),key,memoryManager.peekChatHistory(key),query,10000,world.canonArchived),compilePlayerPace(memoryManager.peekChatHistory(key),query),formatDirector(director)].filter(Boolean).join('\n\n'),turn:world.turnCount};
 };
 const buildWorldlineRuntimeContext = (key:string,query:string,director?:DirectorPreferences) => {
     const world=getActiveWorldline(key);
