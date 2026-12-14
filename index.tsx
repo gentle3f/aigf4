@@ -2,6 +2,11 @@ import {normalizeHongKongTraditional} from './traditionalChinese.js';
 import {normalizeReplyForComparison,normalizeReplySurfaceForComparison,commonPrefixLength,repliesAreTooSimilar,replyReusesOpeningOrNarrativeBeat,replyReusesCompletedClause,userExplicitlyRequestsContinuation,replyBreaksSpeakerOwnership,normalizeCcCantoneseLeaks,mergeReplySegments} from './chatReplyRules.js';
 import {readDirector,formatDirector,consumeDirectorNext,type DirectorPreferences} from './worldlineDirector.js';
 import {editWorldline2Request,getSystemTexts,readFullPromptSettings,resolveWorldline2Parts,composeWorldline2Parts,saveWorldline2Variable,type Worldline2PromptParts} from './worldline2Prompt.js';
+import {nativeWorldCandidateEnabled,prepareCandidateBrowserTurn} from './worldRuntimeNativeBrowserCandidate.js';
+import {buildShadowServerContext} from './worldRuntimeServerBridgeLab.js';
+import {NATIVE_WORLD_REVIEW_R41} from './worldRuntimeReviewR41.js';
+import type {Draft as NativeWorldCandidateDraft} from './worldRuntimeNativeBridgeLab.js';
+import type {ServerFinalizerContext} from './serverTurnFinalizer.js';
 
 import {
     CharacterPhotoProposal,
@@ -7025,6 +7030,16 @@ const runConversationGeneration = async (
                     });
                 }
                 messages.push({ role: 'user', content: latestUserContent });
+                let nativeCandidateDraft:NativeWorldCandidateDraft|null=null;
+                if(activeWorld&&request.serverGeneration&&request.vpsTurn&&!request.vpsTurn.receipt&&!request.room&&!request.surpriseEvent&&nativeWorldCandidateEnabled(request.conversationKey)){
+                    if(!supabaseCloudSyncManager||typeof latestUserContent!=='string'||latestUserContent!==latestUserMessage)throw Error('NATIVE_CANDIDATE_UNSUPPORTED_TURN');
+                    const manager=supabaseCloudSyncManager;
+                    const confirmed=await manager.captureNativeWorldCandidate(request.conversationKey);
+                    const ensureCurrent=()=>{if(!isActiveChatRequest(request)||request.controller.signal.aborted||supabaseCloudSyncManager!==manager)throw Error('NATIVE_PREPARATION_CONTEXT_CHANGED');};
+                    nativeCandidateDraft=await prepareCandidateBrowserTurn({...confirmed,parts:buildWorldlinePromptParts(request.conversationKey,latestUserMessage,request.director),jobId:request.serverGeneration.jobId,replyId:request.serverGeneration.replyId,model,signal:request.controller.signal,assertCurrent:ensureCurrent});
+                    ensureCurrent();
+                    if(nativeCandidateDraft?.systemText)messages.splice(1,0,{role:'system',content:nativeCandidateDraft.systemText});
+                }
                 if(activeWorld&&!request.vpsTurn?.receipt){const edited=await editWorldline2Request(request.conversationKey,messages,request.controller.signal);messages.splice(0,messages.length,...edited);}
                 const generationPhase = index === 0 && !isRepairAttempt
                     ? 'generation:primary'
@@ -7081,8 +7096,8 @@ const runConversationGeneration = async (
                         if(turn.identity.worldDigest&&JSON.stringify(request.director||{})!==JSON.stringify(readDirector(localStorage,request.conversationKey)))throw Error('WORLDLINE_CONTEXT_CHANGED');
                         const reviewContext = buildSingleReviewContext(request, latestUserMessage);
                         const plan = buildVpsWorkflowPayload(generationOptions, {
-                            editorPrompt: STRICT_REVIEW_EDITOR_PROMPT,
-                            authoritativePrompt: reviewContext.authoritativePrompt,
+                            editorPrompt: STRICT_REVIEW_EDITOR_PROMPT+(nativeCandidateDraft?.systemText&&messages.some(m=>m.role==='system'&&m.content===nativeCandidateDraft!.systemText)?'\n'+NATIVE_WORLD_REVIEW_R41:''),
+                            authoritativePrompt: [reviewContext.authoritativePrompt,...(nativeCandidateDraft?.systemText&&messages.some(m=>m.role==='system'&&m.content===nativeCandidateDraft!.systemText)?[nativeCandidateDraft.systemText]:[])].filter(Boolean).join('\n\n'),
                             reviewHistory: getStrictReviewHistory(request, latestUserMessage),
                             latestUserMessage,
                             promptCacheKey: createConversationPromptCacheKey(request.conversationKey, 'review'),
@@ -7093,7 +7108,9 @@ const runConversationGeneration = async (
                             await checkWorldlineTurnContext(turn.identity);
                             memoryManager.persistVpsChatTurnUser(request.conversationKey,turn.identity.userMessageId);
                             applyChatRuntimeState('queueing','正在交付伺服器…');
-                            await supabaseCloudSyncManager.admitServerGeneration({job_id:request.serverGeneration.jobId,reply_id:request.serverGeneration.replyId,conversation_key:request.conversationKey,user_message_id:turn.identity.userMessageId,plan,finalizer_context:{version:1,worldActive:!!activeWorld,...(request.director?.next?.id?{directorNextId:request.director.next.id}:{}),single:{personaKey:request.personaKey,personaName:request.persona.name,latestUserMessage,wardrobe:request.wardrobeState,wardrobeParticipants,establishedNpcNames:reviewContext.establishedNpcNames,addressedNpcNames:reviewContext.addressedNpcNames,recentCandidateReplies:recentAssistantReplies,recentReviewReplies:getRecentAssistantRepliesForPersona(request.conversationKey,false,8),requireAttributedNpcSpeech:false}}});
+                            const nativeFinalizer:ServerFinalizerContext={version:1,worldActive:!!activeWorld,...(request.director?.next?.id?{directorNextId:request.director.next.id}:{}),single:{personaKey:request.personaKey,personaName:request.persona.name,latestUserMessage,wardrobe:request.wardrobeState,wardrobeParticipants,establishedNpcNames:reviewContext.establishedNpcNames,addressedNpcNames:reviewContext.addressedNpcNames,recentCandidateReplies:recentAssistantReplies,recentReviewReplies:getRecentAssistantRepliesForPersona(request.conversationKey,false,8),requireAttributedNpcSpeech:false}};
+                            const candidateContext=nativeCandidateDraft?await buildShadowServerContext(nativeCandidateDraft,plan,nativeFinalizer):null;
+                            await supabaseCloudSyncManager.admitServerGeneration({job_id:request.serverGeneration.jobId,reply_id:request.serverGeneration.replyId,conversation_key:request.conversationKey,user_message_id:turn.identity.userMessageId,plan,finalizer_context:candidateContext??nativeFinalizer});
                             throw new ServerGenerationAccepted();
                         }
                         turn.job = await controller.submit(turn.identity, plan);

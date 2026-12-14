@@ -18,7 +18,7 @@ export type SingleFinalizeContext={
  recentCandidateReplies:string[];recentReviewReplies:string[];
  requireAttributedNpcSpeech:boolean;
 };
-export function finalizeSingleWorkflow(job:PilotJob,ctx:SingleFinalizeContext):Content{
+export function finalizeSingleWorkflow(job:PilotJob,ctx:SingleFinalizeContext,requireValidRevision=false):Content{
  const wf=decodeVpsWorkflow(job);
  const cc=ctx.personaKey==='cc';
  if(wf.version!==(cc?2:1))throw Error('UNSUPPORTED_FINALIZER');
@@ -50,7 +50,14 @@ export function finalizeSingleWorkflow(job:PilotJob,ctx:SingleFinalizeContext):C
   const envelope=extractWardrobeEnvelope(raw,wardrobe,ctx.wardrobeParticipants);
   const revised=(cc?normalizeCcCantoneseLeaks:normalizeHongKongTraditional)(cleanVeniceChatReply(envelope.visibleText));
   const ratio=revised.length/Math.max(text.length,1);
-  if(!valid(revised)||!envelope.hadValidUpdate||replyBreaksSpeakerOwnership(revised)||unconfirmed(revised)||!npcSpeech(revised)||repeats(revised,ctx.recentReviewReplies)||ratio<0.62||ratio>1.85)return null;
+  // A prose-only native review may omit an unchanged wardrobe envelope.
+  // Preserve the already parsed primary ledger; never accept a malformed
+  // envelope or omit an update when the reviewer flags wardrobe itself.
+  const unchangedWardrobe=requireValidRevision&&!wf.decision?.issues.includes('wardrobe')&&!/<\/?wardrobe\b/i.test(raw)&&(initial.hadValidUpdate||!/<\/?wardrobe\b/i.test(wf.parts[0]));
+  if(!valid(revised)||(!envelope.hadValidUpdate&&!unchangedWardrobe)||replyBreaksSpeakerOwnership(revised)||unconfirmed(revised)||!npcSpeech(revised)||repeats(revised,ctx.recentReviewReplies)||ratio<0.62||ratio>1.85){
+   if(requireValidRevision)throw Error('NATIVE_WORLD_REVIEW_REVISION_INVALID');
+   return null;
+  }
   wardrobe=envelope.wardrobe;
   return revised;
  });
@@ -82,7 +89,7 @@ export function finalizeStoryState(input:{payload:StatePayload;conversationKey:s
 // Adapter consumed by the background worker; the context is the immutable
 // admission snapshot, not whichever browser happens to be open later.
 export type ServerFinalizerContext={version:1;single:SingleFinalizeContext;worldActive:boolean;directorNextId?:string};
-export function finalizeAcceptedSingleJob(row:{job_id:string;reply_id:string;conversation_key:string;created_at:string|Date;state_payload:StatePayload;finalizer_context:unknown},job:PilotJob){
+export function finalizeAcceptedSingleJob(row:{job_id:string;reply_id:string;conversation_key:string;created_at:string|Date;state_payload:StatePayload;finalizer_context:unknown},job:PilotJob,requireValidRevision=false,render?: (job:PilotJob,ctx:SingleFinalizeContext)=>Content){
  const c=row.finalizer_context as Partial<ServerFinalizerContext>|null;
  if(!c||c.version!==1||!c.single||typeof c.worldActive!=='boolean'||job.job_id!==row.job_id)throw Error('UNSUPPORTED_FINALIZER');
  const x=c.single;
@@ -90,5 +97,5 @@ export function finalizeAcceptedSingleJob(row:{job_id:string;reply_id:string;con
  if(c.directorNextId!==undefined&&typeof c.directorNextId!=='string')throw Error('UNSUPPORTED_FINALIZER');
  const at=new Date(row.created_at).getTime();
  if(!Number.isFinite(at)||at<1)throw Error('INVALID_RESULT');
- return finalizeStoryState({payload:row.state_payload,conversationKey:row.conversation_key,replyId:row.reply_id,latestUserMessage:x.latestUserMessage,content:finalizeSingleWorkflow(job,x),worldActive:c.worldActive,directorNextId:c.directorNextId,at});
+ return finalizeStoryState({payload:row.state_payload,conversationKey:row.conversation_key,replyId:row.reply_id,latestUserMessage:x.latestUserMessage,content:render?render(job,x):finalizeSingleWorkflow(job,x,requireValidRevision),worldActive:c.worldActive,directorNextId:c.directorNextId,at});
 }

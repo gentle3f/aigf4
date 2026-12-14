@@ -1390,6 +1390,35 @@ export class SupabaseCloudSyncManager {
         const confirmed=await readAtomicBaseline(uid),latest=await this.readCloudStateHead(uid,generation);
         if(!confirmed||confirmed!==latest.revision)throw Error('ATOMIC_GENERATION_BASELINE_CHANGED');
     }
+    /** R36 candidate reads the exact confirmed-base payload and local draft
+     * used by atomic admission. No remote write or local checkpoint install. */
+    async captureNativeWorldCandidate(key:string){
+        if(import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE!=='1'||!this.atomicDeltaMode||this.recoveryOnly||!this.session||!this.client)throw Error('NATIVE_CANDIDATE_UNAVAILABLE');
+        const uid=this.session.user.id,generation=this.sessionGeneration;
+        if(!navigator.locks)throw Error('ATOMIC_SYNC_BROWSER_LOCK_REQUIRED');
+        const {nativeFromCloudCopy}=await import('./worldRuntimeCloudBridgeLab.js');
+        // Take the same account lock as atomic admission. A delayed local
+        // history/asset persistence event can invalidate a read-only capture;
+        // retry the capture, never a proposal call or cloud write.
+        return navigator.locks.request('wetapp-atomic-cloud-delta:'+uid,async()=>{
+            await this.memoryManager.ensureLargeHistoryDurable();
+            for(let attempt=0;attempt<4;attempt++){
+                this.assertCurrentSessionUser(uid,generation);
+                if(await pendingAtomicJournal(uid))throw Error('ATOMIC_OPERATION_PENDING');
+                const baseline=await readAtomicBaseline(uid),head=await this.readCloudStateHead(uid,generation);
+                if(!baseline||head.revision!==baseline)throw Error('ATOMIC_GENERATION_BASELINE_CHANGED');
+                const base=await readMergeBase(uid,baseline);if(!base)throw Error('ATOMIC_BASELINE_REQUIRED');
+                const epoch=this.atomicLocalEpoch;
+                const copy=await this.captureAtomicLocal(uid,base.payload);
+                const latest=await this.readCloudStateHead(uid,generation);
+                this.assertCurrentSessionUser(uid,generation);
+                if(latest.revision!==baseline||await readAtomicBaseline(uid)!==baseline||await pendingAtomicJournal(uid))throw Error('ATOMIC_GENERATION_BASELINE_CHANGED');
+                if(this.atomicLocalEpoch===epoch)return {native:nativeFromCloudCopy(copy,key),accountScope:uid};
+                await new Promise(resolve=>setTimeout(resolve,50));
+            }
+            throw Error('ATOMIC_LOCAL_SNAPSHOT_CHANGED');
+        });
+    }
     async admitServerGeneration(admission:ServerGenerationAdmission):Promise<void>{
         if(!this.atomicDeltaMode||this.recoveryOnly||!this.session||!this.client)throw Error('ATOMIC_GENERATION_LOGIN_REQUIRED');
         const uid=this.session.user.id,generation=this.sessionGeneration,client=this.client;
@@ -1444,6 +1473,13 @@ export class SupabaseCloudSyncManager {
                     const base=await readMergeBase(uid,baseline);
                     if(!base)throw Error('ATOMIC_BASELINE_REQUIRED');
                     const payload=preserveForeignCloudSettings(await this.buildStatePayload(),base.payload,k=>this.ownsCloudSetting(k));assertCurrent();
+                    if(admission&&'worldRuntimeShadow' in admission.finalizer_context){
+                        if(import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE!=='1')throw Error('NATIVE_CANDIDATE_BUILD_REQUIRED');
+                        const e=admission.finalizer_context.worldRuntimeShadow as {payloadDigest?:string};
+                        const {hashContextJson}=await import('./contextFingerprint.js');
+                        if(await hashContextJson(canonicalContextJson(payload))!==e.payloadDigest)throw Error('NATIVE_PREPARATION_BASE_CHANGED');
+                        assertCurrent();
+                    }
                     const media=await this.collectLocalMedia(payload.rooms.rooms,uid);
                     const mediaIndex=Object.fromEntries(media.map(a=>[a.asset_id,a.signature]));
                     const [oldMedia,oldMessages,oldConversations]=await Promise.all([readCloudSyncIndex(MEDIA_INDEX_KEY),readCloudSyncIndex(MESSAGE_INDEX_KEY),readCloudSyncIndex(CONVERSATION_INDEX_KEY)]);

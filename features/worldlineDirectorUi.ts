@@ -1,4 +1,5 @@
 import {readDirector,saveDirector} from '../worldlineDirector.js';
+import {NATIVE_WORLD_CANDIDATE,nativeWorldCandidateEnabled,setNativeWorldCandidate} from '../worldRuntimeNativeBrowserCandidate.js';
 import {readFullPromptSettings,writeFullPromptSettings,resolveWorldline2Parts,saveWorldline2Fixed,saveWorldline2Variable,type Worldline2PromptParts} from '../worldline2Prompt.js';
 export function openWorldlineDirector(key:string,previewContext?:()=>Worldline2PromptParts,saveToCloud?:(mutate:()=>void)=>Promise<void>){
  const d=document.createElement('dialog');d.className='wl-dialog';d.setAttribute('aria-label','旁白導演');
@@ -18,6 +19,14 @@ export function openWorldlineDirector(key:string,previewContext?:()=>Worldline2P
  full.append(title2,toggle);body.append(full);
  const fullHint=document.createElement('p');fullHint.className='wl-note';fullHint.textContent='開啟後，送出故事訊息時會顯示完整 system prompt 編輯器，包括當次重試指令。可修改本輪完整 system prompt；長期設定請保存下方固定 Prompt。';body.append(fullHint);
  toggle.onchange=async()=>{try{const checked=toggle.checked;await persist(()=>writeFullPromptSettings(localStorage,key,{...readFullPromptSettings(localStorage,key),review:checked}));status.textContent='已保存編輯模式。';}catch(e){toggle.checked=readFullPromptSettings(localStorage,key).review;status.textContent=String(e);}};
+ if(NATIVE_WORLD_CANDIDATE){
+  const field=document.createElement('label');field.className='wl-field';
+  const caption=document.createElement('span');caption.className='wl-field-label';caption.textContent='自主世界（隔離候選版）';
+  const box=document.createElement('input');box.type='checkbox';box.checked=nativeWorldCandidateEnabled(key);
+  const note=document.createElement('p');note.className='wl-note';note.textContent='只限已有伺服器基準的測試世界。額外模型請求會先確認；關閉後不推進自主引擎。原有完整 Prompt 仍可編輯。';
+  box.onchange=()=>{setNativeWorldCandidate(key,box.checked);status.textContent=box.checked?'已啟用本機候選功能；仍需已確認的測試基準。':'已停用自主世界候選功能。';};
+  field.append(caption,box,note);body.append(field);
+ }
  const refreshers:(()=>void)[]=[];
  const refresh=()=>{for(const f of refreshers)f();};
  for(const [scope,label,placeholder] of [['next','只限下一輪','例如：留喺目前場景，多寫人物反應，唔好突然跳到第二日。'],['standing','長期生效','例如：細緻描寫氣氛及心理活動，保持故事連續性。']] as const){
