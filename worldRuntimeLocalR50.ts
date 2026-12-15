@@ -10,6 +10,9 @@ import {resolveAction} from './worldRuntimeDynamicLab.js';
 import {normalizeHongKongTraditional} from './traditionalChinese.js';
 import {extractWardrobeEnvelope} from './wardrobe.js';
 import type {PilotRequest} from './generationQueuePilot.js';
+import {WORLD_LEDGER_KEY,compileWorldLedger} from './worldLedger.js';
+import {compilePlayerPace} from './worldPacingLab.js';
+import {readDirector,formatDirector} from './worldlineDirector.js';
 export const LOCAL_KEY='local-r50-harbor';
 export const LOCAL_FIXED='你是互動小說旁白。以自然繁體中文創作有畫面、有節奏的長篇網文，人物應有自己的志向、反應、生活與技藝。保持既有身份、能力、財產與因果。玩家自由選擇行動及節奏，不能代玩家作重大決定。不要把所有事情硬連到主線或反派，不要每次用懸念收尾。';
 export const LOCAL_MODEL='glm-5-3-flash-uncensored';
@@ -53,9 +56,11 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
   const r=await call({model:LOCAL_MODEL,messages:proposal.messages,max_completion_tokens:proposal.phase==='interpreting'?1600:proposal.phase==='reflecting'?3000:6200,temperature:.4,...config});
   transcript=appendProposal(shadow.snapshot,transcript,{phase:proposal.phase,...r});
  }
- const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable:buildWorldlineVariablePrompt(w),turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true});
+ const sources=n.history.map(m=>({id:m.id,role:m.role==='user'?'user' as const:m.role==='model'?'model' as const:'system' as const,content:{text:(m.content as {text?:string})?.text}}));
+ const variable=[buildWorldlineVariablePrompt(w),compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
+ const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true});
  if(!draft?.systemText)throw Error('LOCAL_WORLD_CONTEXT_REQUIRED');
- const req:PilotRequest={model:LOCAL_MODEL,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+buildWorldlineVariablePrompt(w)},{role:'system',content:draft.systemText},...n.history.slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:3200,temperature:.82,...config};
+ const req:PilotRequest={model:LOCAL_MODEL,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:3200,temperature:.82,...config};
  const bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
  const r=await call(req);
  const prose=normalizeHongKongTraditional(extractWardrobeEnvelope(r.raw,{user:'',characters:{}},[]).visibleText).trim();

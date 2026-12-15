@@ -2,15 +2,18 @@ import {createLocalHarbor,validateLocalSave,startLocalTurn,completeLocalTurn,aba
 import {openLocalR50Store} from './worldRuntimeLocalStoreR50.js';
 import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
+import {readNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport} from './worldRuntimeLocalImportR51.js';
+import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const status=(v:string)=>{$('status').textContent=v;};
-let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false;
+let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false,archive:unknown,showAll=false;
 const allowed=import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE==='1'&&import.meta.env?.VITE_AIGF_ATOMIC_TARGET==='pilot';
 function render(){
  const s=readNativeShadow(save.native.payload,save.native.key)!;
- $('state').textContent='已確認世界時間 T'+s.snapshot.world.loop.lab.tick+'h　｜　完成 '+s.accepted.length+' 回合';
+ $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
  const story=$('story');story.replaceChildren();
- for(const m of save.native.history){const a=document.createElement('article');a.className=m.role==='user'?'user':'';const label=document.createElement('strong');label.textContent=m.role==='user'?'你':'旁白';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));story.append(a);}
+ if(!showAll&&save.native.history.length>100){const more=document.createElement('button');more.textContent='顯示全部 '+save.native.history.length+' 條訊息';more.className='secondary';more.onclick=()=>{showAll=true;render();};story.append(more);}
+ for(const m of (showAll?save.native.history:save.native.history.slice(-100))){const a=document.createElement('article');a.className=m.role==='user'?'user':'';const label=document.createElement('strong');label.textContent=m.role==='user'?'你':'旁白';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));story.append(a);}
  $('fixed') instanceof HTMLTextAreaElement&&(($<HTMLTextAreaElement>('fixed')).value=save.fixed);
  $<HTMLButtonElement>('send').disabled=busy||!!save.pending;
  $<HTMLButtonElement>('discard').hidden=!save.pending||busy;
@@ -19,7 +22,7 @@ function render(){
  $<HTMLButtonElement>('export').disabled=busy;
  $<HTMLTextAreaElement>('player').disabled=busy||!!save.pending;
 }
-async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);render();return row;}
+async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();
  if(!old){try{await store.install(await createLocalHarbor(),null);}catch(e){if(!await store.read())throw e;}}
@@ -45,5 +48,33 @@ $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型
 $('save-fixed').onclick=async()=>{const fixed=$<HTMLTextAreaElement>('fixed').value;try{await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');await store.install({...save,fixed,revision:save.revision+1},save.revision);await sync();status('已保存寫作設定。');});}catch(e){status(String(e));}};
 $('export').onclick=async()=>{try{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const u=URL.createObjectURL(new Blob([JSON.stringify(save,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='worldline-local-r50-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(e){status(String(e));}};
 $('import').onclick=()=>$<HTMLInputElement>('file').click();
-$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file)return;try{if(file.size>10*1024*1024)throw Error('存檔過大');const candidate=await validateLocalSave(JSON.parse(await file.text()));if(candidate.pending)throw Error('不能匯入未完成回合');if(!confirm('以所選 R50 存檔取代本機 Beta 故事？不會影響原版。'))return;await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');await store.install({...candidate,revision:save.revision+1},save.revision);await sync();status('已匯入本機 Beta 存檔。');});}catch(e){status(String(e));}};
+
+const hideImport=()=>{archive=undefined;$('import-preview').hidden=true;};
+$('import-cancel').onclick=hideImport;
+function importSummary(){
+ const key=$<HTMLSelectElement>('import-world').value,entry=listNativeImports(archive).find(x=>x.key===key);
+ $('import-summary').textContent=entry?entry.title+'｜'+entry.count+' 條原有訊息。只複製所選故事；圖片、附件檔案不會載入。建立 NPC 未來計劃需一次模型請求（只傳送相關世界設定及近期文字）。原始 ZIP 和正式存檔不會改動。':'請選擇有效世界';
+}
+$('import-world').onchange=importSummary;
+$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy)return;hideImport();try{
+ if(file.size>64*1024*1024)throw Error('存檔過大');
+ if(file.name.toLowerCase().endsWith('.zip')){
+  archive=await readNativeArchive(await file.arrayBuffer());const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
+  const select=$<HTMLSelectElement>('import-world');select.replaceChildren();for(const row of rows){const opt=document.createElement('option');opt.value=row.key;opt.textContent=row.title+'（'+row.count+' 條訊息）'+(row.paused?'・暫停':'');select.append(opt);}
+  $('import-preview').hidden=false;importSummary();return;
+ }
+ const candidate=await validateLocalSave(JSON.parse(await file.text()));if(candidate.pending)throw Error('不能匯入未完成回合');
+ if(!confirm('匯入本機 Beta JSON？會保留上一個本機故事作為還原副本。'))return;
+ await lock(async()=>{await sync();await store.replaceFromImport({...candidate,revision:save.revision+1},save.revision);showAll=false;await sync();status('已匯入本機存檔。');});
+ }catch(e){hideImport();status(String(e));}};
+$('import-confirm').onclick=async()=>{if(busy||!archive)return;const source=archive,key=$<HTMLSelectElement>('import-world').value;busy=true;render();$<HTMLButtonElement>('import-confirm').disabled=true;$<HTMLButtonElement>('import-cancel').disabled=true;try{
+ await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');
+ const prepared=await prepareNativeImport(source,key);
+ if(!confirm('匯入「'+prepared.title+'」的 '+prepared.count+' 條訊息？將進行一次收費模型請求，建立 '+prepared.roster.length+' 位既有 NPC 的未來計劃。圖片及附件只保留原有訊息資料，不載入檔案。'))return;
+ const expected=save.revision;status('正在建立所選世界的 NPC 未來計劃…');
+ const result=await direct(prepared.req);const initialized=await initializeLocalImport(prepared,result.raw,result);
+ await store.replaceFromImport({...initialized.save,revision:expected+1},expected);showAll=false;hideImport();status('匯入成功，保留原有 '+prepared.count+' 條訊息及世界設定。自主引擎由接駁時刻 T0 開始。');
+ });
+ }catch(e){status(String(e)+'。原有本機故事未被取代；模型請求可能已收費，不會自動重試。');}finally{busy=false;$<HTMLButtonElement>('import-confirm').disabled=false;$<HTMLButtonElement>('import-cancel').disabled=false;await sync().catch(e=>status(String(e)));}};
+$('previous').onclick=async()=>{if(busy||!confirm('交換現時本機故事與上次匯入前副本？'))return;try{await lock(async()=>{await sync();const prior=await store.previous();if(!prior||prior.save.pending)throw Error('沒有有效副本');await validateLocalSave(prior.save);await store.replaceFromImport({...prior.save,revision:save.revision+1},save.revision);showAll=false;await sync();status('已還原上一個本機故事。');});}catch(e){status(String(e));}};
 (async()=>{try{if(!allowed){status('此頁只在獨立 Beta 預覽環境啟用。');return;}const r=await fetch('/api/session',{credentials:'same-origin'});if(!r.ok)throw Error('網站登入檢查失敗');if((await r.json()).authenticated)await init();else $('auth').hidden=false;}catch(e){status(String(e));}})();

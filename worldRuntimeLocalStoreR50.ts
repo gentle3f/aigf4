@@ -11,6 +11,13 @@ export async function openLocalR50Store(){
   tx.oncomplete=()=>resolve(next);tx.onabort=()=>reject(cause??tx.error??Error('LOCAL_WRITE_ABORTED'));tx.onerror=()=>reject(tx.error);
  });
  const install=(save:LocalSave,expected:number|null)=>change(current=>{if((current?.save.revision??null)!==expected)throw Error('LOCAL_SAVE_CHANGED');return {save,known:{usd:0,diem:0}};});
+ // Preserve the previous local game atomically when replacing it by import.
+ const replaceFromImport=(save:LocalSave,expected:number)=>new Promise<void>((resolve,reject)=>{
+  const tx=db.transaction('game','readwrite'),s=tx.objectStore('game'),r=s.get('active');let cause:unknown;
+  r.onsuccess=()=>{try{const current=r.result as Row|undefined;if(!current||current.save.revision!==expected||current.save.pending)throw Error('LOCAL_SAVE_CHANGED');s.put(current,'previous');s.put({save,known:{usd:0,diem:0}},'active');}catch(e){cause=e;tx.abort();}};
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(cause??tx.error??Error('LOCAL_IMPORT_ABORTED'));tx.onerror=()=>reject(tx.error);
+ });
+ const previous=()=>new Promise<Row|undefined>((resolve,reject)=>{const r=db.transaction('game','readonly').objectStore('game').get('previous');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
  const receipt=(id:string,cost:{usd:number;diem:number})=>change(current=>{if(!current||current.save.pending?.id!==id)throw Error('LOCAL_PENDING_CHANGED');return {...current,known:{usd:current.known.usd+cost.usd,diem:current.known.diem+cost.diem}};});
- return {read,install,receipt,close:()=>db.close()};
+ return {read,install,receipt,replaceFromImport,previous,close:()=>db.close()};
 }
