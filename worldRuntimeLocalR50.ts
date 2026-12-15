@@ -47,7 +47,7 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
  const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
  let n=s.native;const shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
- const action=resolveAction(shadow.snapshot,p.player);let transcript:DynamicTranscript=nativeTranscript(p.player,p.id,action.elapsed,action.scene);
+ const action=resolveAction(shadow.snapshot,p.player);let transcript:DynamicTranscript=nativeTranscript(p.player,p.id,action.elapsed,action.scene,true);
  let usd=0,diem=0;
  const call=async(req:PilotRequest)=>{const r=await generate(req);if(!r.raw.trim()||![r.usd,r.diem].every(x=>Number.isFinite(x)&&x>=0))throw Error('LOCAL_PROVIDER_RESULT_INVALID');usd+=r.usd;diem+=r.diem;await onReceipt(r);return r;};
  // Optional bounded extraction, included in the same final atomic commit.

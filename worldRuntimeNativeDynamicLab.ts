@@ -3,24 +3,25 @@
  * Raw proposal answers are journaled, never rerun to reconstruct a turn.
  * This bounded replay is deterministic given the original checkpoint. */
 import {newDynamicGame,startTurn,interpretationMessages,npcReflectionMessages,expansionMessages,finishInterpretation,finishReflection,finishExpansion,proposed,dynamicNarrationContext,type Snapshot,type Game25} from './worldRuntimeDynamicLab.js';
+import {prepareLocalContacts} from './worldRuntimeLocalContactR58.js';
 import {commitWorldTurn} from './worldRuntimeBridgeLab.js';
 import type {Message} from './worldRuntimePlayableLab.js';
 export type Phase='interpreting'|'reflecting'|'expanding';
 export type Answer={phase:Phase;raw:string;usd:number;diem:number};
-export type DynamicTranscript={version:1;player:string;turnId:string;elapsed:number;scene:string;answers:Answer[]};
+export type DynamicTranscript={version:1;localLife?:true;player:string;turnId:string;elapsed:number;scene:string;answers:Answer[]};
 const bytes=(v:unknown)=>new TextEncoder().encode(JSON.stringify(v)).length;
-export const nativeTranscript=(player:string,turnId:string,elapsed:number,scene:string):DynamicTranscript=>({version:1,player,turnId,elapsed,scene,answers:[]});
+export const nativeTranscript=(player:string,turnId:string,elapsed:number,scene:string,localLife=false):DynamicTranscript=>({version:1,...(localLife?{localLife:true as const}:{}),player,turnId,elapsed,scene,answers:[]});
 function phase(g:Game25):Phase|'narrating'{
  const p=g.pending;if(p?.kind!=='turn'||!['interpreting','reflecting','expanding','narrating'].includes(p.status))throw Error('INVALID_NATIVE_DYNAMIC_PHASE');
  return p.status as Phase|'narrating';
 }
 function validate(t:DynamicTranscript){
- if(t.version!==1||!Array.isArray(t.answers)||t.answers.length>2||bytes(t)>100*1024||Object.keys(t).sort().join(',')!=='answers,elapsed,player,scene,turnId,version')throw Error('INVALID_NATIVE_TRANSCRIPT');
+ if(t.version!==1||!Array.isArray(t.answers)||t.answers.length>2||bytes(t)>100*1024||(t.localLife!==undefined&&t.localLife!==true)||Object.keys(t).sort().join(',')!==(t.localLife?'answers,elapsed,localLife,player,scene,turnId,version':'answers,elapsed,player,scene,turnId,version'))throw Error('INVALID_NATIVE_TRANSCRIPT');
  for(const a of t.answers)if(!a||Object.keys(a).sort().join(',')!=='diem,phase,raw,usd'||typeof a.raw!=='string'||a.raw.length>50000||![a.usd,a.diem].every(n=>Number.isFinite(n)&&n>=0))throw Error('INVALID_NATIVE_PROPOSAL_RECEIPT');
 }
 export function replayNativeDynamic(base:Snapshot,t:DynamicTranscript){
  validate(t);
- let g=startTurn({...newDynamicGame(),current:base},t.turnId,t.player,'',t.elapsed,t.scene);
+ let g=startTurn({...newDynamicGame(),...(t.localLife?{localLife:true as const}:{}),current:t.localLife?prepareLocalContacts(base,t.elapsed):base},t.turnId,t.player,'',t.elapsed,t.scene);
  for(const a of t.answers){
   if(phase(g)!==a.phase)throw Error('NATIVE_PROPOSAL_ORDER');
   const cost={usd:a.usd,diem:a.diem};

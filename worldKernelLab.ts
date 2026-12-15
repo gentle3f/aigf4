@@ -72,6 +72,13 @@ export function observe(w:Kernel,r:Report,witnesses:readonly string[]):Kernel{
  for(const recipient of [...new Set(witnesses)].sort())next=schedule(next,{at:w.tick,recipient,reportId:r.id,via:r.origin});
  return next;
 }
+/** Reuse an actual report for a newly verified witness. The caller must
+ * establish the fictional contact route; no fabricated report or revision. */
+export function shareObservedReport(w:Kernel,reportId:string,recipient:string):Kernel{
+ const r=reportOf(w,reportId),a=actorOf(w,recipient);
+ if(!r||!a||!actorOf(w,r.origin)?.inbox.some(x=>x.reportId===reportId))throw Error('UNSUPPORTED_REPORT_SHARE');
+ return schedule(w,{at:w.tick,recipient,reportId,via:r.origin});
+}
 /** Resolve the latest report per origin, without treating arrival order as
  * authority. Conflicting firm reports are unknown. Tentative reports alone
  * do not satisfy a capability prerequisite. Original profile beliefs remain

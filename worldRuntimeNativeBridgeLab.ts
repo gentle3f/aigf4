@@ -104,6 +104,7 @@ export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated
  if(!same(await anchor({...n,history:n.history.slice(0,-1)}),shadow.anchor))throw Error('NATIVE_SHADOW_STALE');
  if(!shadow.snapshot.meta.scenes.some(x=>x.id===opts.scene))throw Error('NATIVE_UNKNOWN_SCENE');
  const dynamic=opts.dynamic;
+ if(dynamic?.localLife&&!opts.localProse)throw Error('NATIVE_LOCAL_LIFE_MODE_ONLY');
  if(dynamic&&(dynamic.turnId!==user.id||dynamic.player!==textOf(user)||dynamic.elapsed!==opts.elapsed||dynamic.scene!==opts.scene))throw Error('NATIVE_DYNAMIC_INPUT_MISMATCH');
  const proposal=dynamic?previewNativeDynamic(shadow.snapshot,dynamic):null;
  // Do not instantiate a duplicate of an existing native character that

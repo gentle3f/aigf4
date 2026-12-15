@@ -17,7 +17,7 @@ type Input={id:string;player:string;elapsed:number;scene:string;fixed:string};
 type Turn={input:Input;prose:string;before:Snapshot;resolution?:Resolution};
 type SeedPending={kind:'seed';id:string;premise:string;status:'creating'|'ready'|'uncertain';candidate?:Snapshot;reason?:string};
 type TurnPending={kind:'turn';input:Input;status:'interpreting'|'reflecting'|'expanding'|'memorizing'|'narrating'|'ready'|'uncertain';baseRevision:number;candidate?:Snapshot;prose?:string;reason?:string;expansionIssue?:string;resolution?:Resolution};
-export type Game25={schema:25;current:Snapshot|null;turns:Turn[];fixed:string;pending:SeedPending|TurnPending|null;spentUSD:number;spentDiem:number;unknownCharges:number;requests:number};
+export type Game25={schema:25;localLife?:true;current:Snapshot|null;turns:Turn[];fixed:string;pending:SeedPending|TurnPending|null;spentUSD:number;spentDiem:number;unknownCharges:number;requests:number};
 export const newDynamicGame=():Game25=>({schema:25,current:null,turns:[],fixed:DEFAULT_FIXED,pending:null,spentUSD:0,spentDiem:0,unknownCharges:0,requests:0});
 const active=(s:Snapshot)=>s.world.loop.lab.running.length+s.world.loop.kernel.queue.length+s.world.loop.wake.length;
 const safeId=(s:string)=>typeof s==='string'&&/^[a-z0-9-]{1,80}$/.test(s);
@@ -117,7 +117,7 @@ export function startTurn(g:Game25,id:string,player:string,fixed:string,elapsed?
  const action=resolveAction(s,player,elapsed,scene);
  prepareWorldTurn(s.world,{turnId:id,...action});
  const interpreting=needsResolution({player,scene:action.scene,items:s.meta.interactions??[],history:s.interventions??[]});
- const reflecting=action.elapsed>0&&!!reflectionTarget(s);
+ const reflecting=action.elapsed>0&&!!reflectionTarget(s,g.localLife===true);
  const expanding=action.elapsed>0&&canRenew(s);
  return {...g,fixed,pending:{kind:'turn',input:{id,player,fixed,...action},baseRevision:s.world.revision,status:interpreting?'interpreting':reflecting?'reflecting':expanding?'expanding':'narrating'},requests:g.requests+1};
 }
@@ -135,16 +135,16 @@ export function finishInterpretation(g:Game25,raw:string,cost:Cost):Game25{
  if(p?.kind!=='turn'||p.status!=='interpreting'||p.baseRevision!==s.world.revision)throw Error('NO_INTERPRETATION');
  const resolution=parseResolution(raw,actionContext(g));
  const paid=charge(g,cost);
- return {...paid,pending:{...p,resolution,status:p.input.elapsed>0&&reflectionTarget(s)?'reflecting':p.input.elapsed>0&&canRenew(s)?'expanding':'narrating'},requests:paid.requests+1};
+ return {...paid,pending:{...p,resolution,status:p.input.elapsed>0&&reflectionTarget(s,g.localLife===true)?'reflecting':p.input.elapsed>0&&canRenew(s)?'expanding':'narrating'},requests:paid.requests+1};
 }
 export function npcReflectionMessages(g:Game25):Message[]{
  if(g.pending?.status!=='reflecting')throw Error('NO_REFLECTION');
- return reflectionMessages(current(g));
+ return reflectionMessages(current(g),g.localLife===true);
 }
 export function finishReflection(g:Game25,raw:string,cost:Cost):Game25{
  const p=g.pending,s=current(g);
  if(p?.kind!=='turn'||p.status!=='reflecting'||p.baseRevision!==s.world.revision)throw Error('NO_REFLECTION');
- const paid=charge(g,cost),candidate=applyReflection(s,raw);
+ const paid=charge(g,cost),candidate=applyReflection(s,raw,g.localLife===true);
  // One reflection per positive-time turn. New cluster expansion is deferred;
  // a character may validly choose a quiet life.
  return {...paid,pending:{...p,status:'narrating',candidate},requests:paid.requests+1};
