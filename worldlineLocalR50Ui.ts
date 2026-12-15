@@ -4,6 +4,7 @@ import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {openNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
+import {WORLD_FIELDS,CHARACTER_FIELDS,bibleRoster,bibleEvidence,validateLocalBible,updateLocalBible,prepareBibleDraft,parseBibleDraft,parseBibleFields,type BibleFields} from './worldRuntimeLocalBibleR60.js';
 import {localMemoryStatus} from './worldRuntimeLocalMemoryR57.js';
 import {getSitePrimary,resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 import {listVeniceTextModels} from './venice.js';
@@ -12,7 +13,7 @@ import {createLocalPortableZip,isPortableLocalArchive,restoreLocalPortableZip} f
 import {extractLocalMedia,mediaKey,type LocalMedia} from './worldRuntimeLocalMediaR55.js';
 import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
-const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;};
+const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;$('bible-status').textContent=v;};
 let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false,archive:unknown,showAll=false;
 let archiveReader:Awaited<ReturnType<typeof openNativeArchive>>|undefined,loadedMediaId:string|undefined;
 let mediaLinks=new Map<string,{asset:LocalMedia;url:string}>();
@@ -35,6 +36,28 @@ let generationKey='',generationBaseline='';
 const generationInputs=():LocalGenerationSettings=>({model:$<HTMLSelectElement>('generation-model').value,maxTokens:Number($<HTMLInputElement>('generation-tokens').value),temperature:Number($<HTMLInputElement>('generation-temperature').value)});
 function generationOption(model:string){const select=$<HTMLSelectElement>('generation-model');if(model&&!Array.from(select.options).some(o=>o.value===model)){const opt=document.createElement('option');opt.value=model;opt.textContent=model;select.append(opt);}}
 function renderGeneration(){const stored=save.generation??{model:'',maxTokens:3200,temperature:.82},signature=JSON.stringify(stored);if(generationKey!==save.native.key||!generationBaseline||generationBaseline!==signature&&JSON.stringify(generationInputs())===generationBaseline){generationOption(stored.model);$<HTMLSelectElement>('generation-model').value=stored.model;$<HTMLInputElement>('generation-tokens').value=String(stored.maxTokens);$<HTMLInputElement>('generation-temperature').value=String(stored.temperature);generationKey=save.native.key;generationBaseline=signature;}const effective=resolveLocalGeneration(save.generation,getSitePrimary(),save.archivePrimary);$('generation-active').textContent='目前生效：'+effective.model+' ｜ '+effective.maxTokens+' tokens';$<HTMLOptionElement>('generation-follow').textContent='跟隨主站預設（'+resolveLocalGeneration(undefined,getSitePrimary(),save.archivePrimary).model+'）';for(const id of ['generation-model','generation-tokens','generation-temperature','generation-save','generation-refresh'])($<HTMLButtonElement>(id)).disabled=busy||!!save.pending;}
+let bibleTarget='',bibleWorld='',bibleName='',bibleBaseline='{}';
+const bibleDialog=()=>$<HTMLDialogElement>('bible-dialog');
+const fieldsNow=()=>Object.fromEntries(Array.from($('bible-fields').querySelectorAll<HTMLTextAreaElement>('textarea[data-field]')).map(x=>[x.dataset.field!,x.value]).filter(([,v])=>v.trim()));
+const bibleDirty=()=>bibleDialog().open&&JSON.stringify(fieldsNow())!==bibleBaseline;
+function setBibleFields(fields:BibleFields){const box=$('bible-fields');box.replaceChildren();for(const field of (bibleTarget?CHARACTER_FIELDS:WORLD_FIELDS)){const label=document.createElement('label');label.className='director-field';label.textContent=field;const input=document.createElement('textarea');input.dataset.field=field;input.rows=3;input.maxLength=800;input.value=fields[field]??'';input.oninput=()=>{$('bible-dirty').textContent=bibleDirty()?'尚未保存':'';};label.append(input);box.append(label);}}
+function savedBibleFields(){const b=validateLocalBible(save.bible,save.native);return bibleTarget?b.characters[bibleTarget]??{}:b.world;}
+function loadBibleTarget(id:string){bibleTarget=id;bibleWorld=save.native.key;bibleName=id?bibleRoster(save.native).find(a=>a.id===id)?.name??'':'';setBibleFields(savedBibleFields());bibleBaseline=JSON.stringify(fieldsNow());$('bible-dirty').textContent='';$('bible-evidence').textContent=bibleEvidence(save.native,id);}
+function checkBibleBase(){if(save.pending||save.native.key!==bibleWorld||bibleTarget&&bibleRoster(save.native).find(a=>a.id===bibleTarget)?.name!==bibleName)throw Error('故事或人物已變更，請重新開啟設定簿');const current=savedBibleFields();const sorted=Object.fromEntries((bibleTarget?CHARACTER_FIELDS:WORLD_FIELDS).filter(k=>current[k]).map(k=>[k,current[k]]));if(JSON.stringify(sorted)!==bibleBaseline)throw Error('設定已由另一分頁修改，請重新開啟設定簿');}
+function renderBibleControls(){for(const id of ['bible-open','bible-save','bible-draft','bible-target','bible-close'])($<HTMLButtonElement>(id)).disabled=busy||!!save.pending;for(const input of $('bible-fields').querySelectorAll('textarea'))input.disabled=busy||!!save.pending;}
+$('bible-open').onclick=()=>{if(busy||save.pending)return;const select=$<HTMLSelectElement>('bible-target');select.replaceChildren(new Option('世界背景',''),...bibleRoster(save.native).map(a=>new Option(a.name+'｜'+a.role,a.id)));select.value='';loadBibleTarget('');bibleDialog().showModal();};
+$<HTMLSelectElement>('bible-target').onchange=()=>{const select=$<HTMLSelectElement>('bible-target');if(bibleDirty()&&!confirm('放棄尚未保存的設定？')){select.value=bibleTarget;return;}loadBibleTarget(select.value);};
+function closeBible(){if(busy)return;if(!bibleDirty()||confirm('放棄尚未保存的設定？'))bibleDialog().close();}
+$('bible-close').onclick=closeBible;
+bibleDialog().oncancel=e=>{e.preventDefault();closeBible();};
+$('bible-save').onclick=async()=>{if(busy)return;try{const fields=parseBibleFields(fieldsNow(),bibleTarget?'character':'world');await lock(async()=>{await sync();checkBibleBase();const bible=updateLocalBible(save.native,save.bible,bibleTarget,fields);const next=await validateLocalSave({...save,bible,revision:save.revision+1});await store.install(next,save.revision);save=next;loadBibleTarget(bibleTarget);await sync();status('設定已確認並保存。');});}catch(e){status(String(e));}};
+$('bible-draft').onclick=async()=>{if(busy||!confirm('使用目前模型額外生成一次設定草稿，會產生模型費用。草稿不會自動成為設定。是否繼續？'))return;busy=true;render();try{await lock(async()=>{await sync();checkBibleBase();const prior=parseBibleFields(fieldsNow(),bibleTarget?'character':'world'),model=resolveLocalGeneration(save.generation,getSitePrimary(),save.archivePrimary).model,req=prepareBibleDraft(save.native,updateLocalBible(save.native,save.bible,bibleTarget,prior),bibleTarget,model);
+ // Persist charge uncertainty before the network call, never auto-resend.
+ const pendingCharge={...save,revision:save.revision+1,unknownCharges:save.unknownCharges+1};await store.install(pendingCharge,save.revision);save=pendingCharge;status('正在向 '+model+' 生成設定草稿…');
+ const result=await direct(req);
+ const charged={...save,revision:save.revision+1,unknownCharges:save.unknownCharges-1,spentUSD:save.spentUSD+result.usd,spentDiem:save.spentDiem+result.diem};await store.install(charged,save.revision);save=charged;
+ setBibleFields(parseBibleDraft(result.raw,bibleTarget,prior));$('bible-dirty').textContent='草稿待確認';status('草稿已生成。請核對已有故事，修改後按確認並保存。');});}catch(e){status('設定草稿未保存：'+String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
+
 function render(){
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
@@ -60,7 +83,7 @@ function render(){
   $<HTMLTextAreaElement>('fixed').value=save.fixed;fixedBaseline=save.fixed;fixedKey=key;
  }
  $('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';
- renderNotes();renderGeneration();
+ renderNotes();renderGeneration();renderBibleControls();
  $<HTMLButtonElement>('send').disabled=busy||!!save.pending;
  $<HTMLButtonElement>('discard').hidden=!save.pending||busy;
  $<HTMLButtonElement>('save-fixed').disabled=busy||!!save.pending;
@@ -70,8 +93,8 @@ function render(){
  $<HTMLTextAreaElement>('player').disabled=busy||!!save.pending;
 }
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
-function resetView(){generationKey='';generationBaseline='';showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
-const confirmDraftLoss=()=>!(draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
+function resetView(){if(bibleDialog().open)bibleDialog().close();generationKey='';generationBaseline='';showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
+const confirmDraftLoss=()=>!(bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();

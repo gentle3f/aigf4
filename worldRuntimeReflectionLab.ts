@@ -21,15 +21,18 @@ const integer=(v:unknown,min:number,max:number)=>{if(typeof v!=='number'||!Numbe
 const list=(v:unknown,min:number,max:number)=>{if(!Array.isArray(v)||v.length<min||v.length>max)fail('array');return v as any[];};
 export function reflectionTarget(s:Source,localLife=false){
  const w=s.world.loop,history=s.reflections??[];
- if(w.lab.tick===0||history.length>=24||w.operators.length>210||Object.keys(w.lab.facts).length>450)return null;
+ if(w.lab.tick===0||history.length>=(localLife&&w.restCycle?96:24)||w.operators.length>210||Object.keys(w.lab.facts).length>450)return null;
  const candidates=w.kernel.actors.flatMap(a=>{
   const id=a.profile.id,old=history.filter(h=>h.actorId===id);
-  if(!s.meta.actorMotives?.[id]||old.length>=4||!a.profile.capabilities.includes('work')||!(a.profile.stock.effort>=1)||w.lab.running.some(r=>r.actorId===id)||w.wake.includes(id)||w.kernel.queue.some(q=>q.recipient===id))return [];
+  if(!s.meta.actorMotives?.[id]||old.length>=(localLife&&w.restCycle?12:4)||!a.profile.capabilities.includes('work')||!(a.profile.stock.effort>=1)||w.lab.running.some(r=>r.actorId===id)||w.wake.includes(id)||w.kernel.queue.some(q=>q.recipient===id))return [];
   // Respect already-authored future life-stage decisions.
   if(w.transitions?.some(t=>t.actorId===id&&!(w.goalChanges??[]).some(c=>c.id===t.id)&&a.profile.goals.some(g=>g.key===t.from.key&&g.value===t.from.value)))return [];
   const beliefs=localBeliefs(w.kernel,id),rules=w.operators.filter(o=>o.actorId===id&&!((w.blocked[JSON.stringify(id)]??[]).includes(o.id)));
   const plan=composeStrategy({...a.profile,beliefs},rules);
   if(plan.plan||plan.truncated)return [];
+  // Do not abandon an unfinished goal merely because its actor needs rest.
+  const reserve=localLife?w.restCycle?.actors[id]:undefined;
+  if(reserve&&a.profile.stock.effort<reserve.capacity&&a.profile.goals.some(g=>!matches(beliefs,g))){const rested=composeStrategy({...a.profile,beliefs,stock:{...a.profile.stock,effort:reserve.capacity}},rules);if(rested.plan||rested.truncated)return [];}
   const mark=Math.max(0,...old.map(h=>h.through),...(w.goalChanges??[]).filter(c=>c.actorId===id).map(c=>c.receivedThrough));
   const reports=a.inbox.map((i,index)=>({i,index,r:w.kernel.reports.find(r=>r.id===i.reportId)!})).filter(x=>x.r);
   const latest=reports.filter(x=>x.index>=mark&&x.r.confidence==='firm'&&matches(beliefs,x.r)&&!reports.some(y=>y.r.origin===x.r.origin&&y.r.key===x.r.key&&y.r.revision>x.r.revision));

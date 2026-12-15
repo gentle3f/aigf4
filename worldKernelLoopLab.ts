@@ -6,6 +6,7 @@
 import {createKernel,observe,advanceKernel,localBeliefs,reviseActorGoals,type Kernel,type Report,type Channel} from './worldKernelLab.js';
 import {startLabAction,advanceLabClock,type LabWorld,type CatalogEntry} from './worldMultiActorLab.js';
 import {composeStrategy,type PlannerActor,type Facts,type Literal,type Objective} from './worldStrategyLab.js';
+import {syncRestCycle,nextRestAt,accrueRest,type RestCycle} from './worldRuntimeLocalRestR59.js';
 export type Operator=CatalogEntry&{actorId:string;reportTopic?:string};
 type Attempt={at:number;actorId:string;operatorId:string;result:string};
 /** Optional evidence-triggered NPC life stages; never a player instruction. */
@@ -16,6 +17,7 @@ export type LoopWorld={
  attempts:readonly Attempt[];wake:readonly string[];
  blocked:Readonly<Record<string,readonly string[]>>;
  waiting:Readonly<Record<string,string>>;
+ restCycle?:RestCycle;
  transitions?:readonly GoalTransition[];goalChanges?:readonly GoalChange[];
 };
 const own=(o:object,k:string)=>Object.hasOwn(o,k);
@@ -149,14 +151,16 @@ function complete(w:LoopWorld,elapsed:number):LoopWorld{
 export function advanceLoop(w:LoopWorld,elapsed:number,eventLimit=1000):LoopWorld{
  if(!Number.isSafeInteger(elapsed)||elapsed<0||elapsed>1e6||!Number.isSafeInteger(w.kernel.tick+elapsed)||!Number.isSafeInteger(eventLimit)||eventLimit<1)throw Error('INVALID_LOOP_ADVANCE');
  if(w.kernel.tick!==w.lab.tick)throw Error('CLOCK_MISMATCH');
- const target=w.kernel.tick+elapsed;let next=settle(deliver(w,0)),count=0;
+ const target=w.kernel.tick+elapsed;let next=settle(deliver(syncRestCycle(w),0)),count=0;
  while(next.kernel.tick<target){
-  const at=Math.min(target,next.kernel.queue[0]?.at??Infinity,...next.lab.running.map(r=>r.dueAt));
+  const at=Math.min(target,next.kernel.queue[0]?.at??Infinity,...next.lab.running.map(r=>r.dueAt),nextRestAt(next));
   if(at<=next.kernel.tick)throw Error('NON_ADVANCING_EVENT');
   if(++count>eventLimit)throw Error('LOOP_EVENT_BUDGET');
   const dt=at-next.kernel.tick;
+  const before=next;
   next=deliver(next,dt);
   next=complete(next,dt);
+  next=accrueRest(before,next,dt);
   next=settle(deliver(next,0));
  }
  return next;
