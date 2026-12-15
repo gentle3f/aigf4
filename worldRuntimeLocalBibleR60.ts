@@ -8,7 +8,8 @@ import type {PilotRequest} from './generationQueuePilot.js';
 export const WORLD_FIELDS=['歷史','地理','政治與勢力','經濟與生計','文化與習俗','知識與世界規則','未公開背景'] as const;
 export const CHARACTER_FIELDS=['過去與成長','性格與說話方式','價值觀','長期夢想','恐懼與弱點','興趣與日常','人際網絡','私人秘密','內在矛盾'] as const;
 export type BibleFields=Record<string,string>;
-export type LocalBible={version:1;key:string;world:BibleFields;characters:Record<string,BibleFields>};
+export type Relation={a:string;b:string;history:string;perspectiveA:string;perspectiveB:string;knowsA:boolean;knowsB:boolean;public:boolean};
+export type LocalBible={version:1;key:string;world:BibleFields;characters:Record<string,BibleFields>;relations?:Relation[]};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const safeId=(v:string)=>!!v&&v.length<=180&&!['__proto__','constructor','prototype'].includes(v)&&!/[\u0000-\u001f\u007f]/u.test(v);
 export function parseBibleFields(v:unknown,kind:'world'|'character'):BibleFields{
@@ -23,12 +24,25 @@ export function parseBibleFields(v:unknown,kind:'world'|'character'):BibleFields
 }
 const worldOf=(n:Native)=>{const w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key);if(!w)throw Error('LOCAL_BIBLE_WORLD_MISSING');return w;};
 export const emptyBible=(key:string):LocalBible=>({version:1,key,world:{},characters:{}});
+const relationKey=(a:string,b:string)=>JSON.stringify([a,b].sort());
+function relationText(v:unknown,max:number){if(typeof v!=='string'||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(v))throw Error('LOCAL_RELATION_TEXT');return v.trim();}
+export function validateRelations(v:unknown):Relation[]{
+ if(!Array.isArray(v)||v.length>120)throw Error('LOCAL_RELATION_LIMIT');
+ const seen=new Set<string>();
+ return v.map(row=>{
+  if(!record(row)||Object.keys(row).sort().join(',')!=='a,b,history,knowsA,knowsB,perspectiveA,perspectiveB,public'||typeof row.a!=='string'||typeof row.b!=='string'||!safeId(row.a)||!safeId(row.b)||row.a===row.b||typeof row.knowsA!=='boolean'||typeof row.knowsB!=='boolean'||typeof row.public!=='boolean'||row.public&&(!row.knowsA||!row.knowsB))throw Error('LOCAL_RELATION_INVALID');
+  const k=relationKey(row.a,row.b);if(seen.has(k))throw Error('LOCAL_RELATION_DUPLICATE');seen.add(k);
+  const history=relationText(row.history,500),perspectiveA=relationText(row.perspectiveA,400),perspectiveB=relationText(row.perspectiveB,400);
+  if(!history||(!row.knowsA&&perspectiveA)||(!row.knowsB&&perspectiveB))throw Error('LOCAL_RELATION_KNOWLEDGE');
+  return {a:row.a,b:row.b,history,perspectiveA,perspectiveB,knowsA:row.knowsA,knowsB:row.knowsB,public:row.public};
+ });
+}
 export function validateLocalBible(v:unknown,n:Native):LocalBible{
  if(v===undefined)return emptyBible(n.key);
- if(!record(v)||v.version!==1||v.key!==n.key||Object.keys(v).sort().join(',')!=='characters,key,version,world'||!record(v.characters)||Object.keys(v.characters).length>200)throw Error('LOCAL_BIBLE_SCOPE_INVALID');
+ if(!record(v)||v.version!==1||v.key!==n.key||!['characters,key,version,world','characters,key,relations,version,world'].includes(Object.keys(v).sort().join(','))||!record(v.characters)||Object.keys(v.characters).length>200)throw Error('LOCAL_BIBLE_SCOPE_INVALID');
  const characters:Record<string,BibleFields>={};
  for(const [id,fields] of Object.entries(v.characters)){if(!safeId(id))throw Error('LOCAL_BIBLE_ACTOR_INVALID');characters[id]=parseBibleFields(fields,'character');}
- return {version:1,key:n.key,world:parseBibleFields(v.world,'world'),characters};
+ return {version:1,key:n.key,world:parseBibleFields(v.world,'world'),characters,...(v.relations===undefined?{}:{relations:validateRelations(v.relations)})};
 }
 export function bibleRoster(n:Native){const rows=worldOf(n).npcs,counts=new Map<string,number>();for(const a of rows)counts.set(a.id,(counts.get(a.id)??0)+1);return rows.filter(x=>safeId(x.id)&&x.name&&counts.get(x.id)===1);}
 export function updateLocalBible(n:Native,v:LocalBible|undefined,id:string,fields:unknown){
@@ -71,6 +85,12 @@ export function compileLocalBible(n:Native,v:LocalBible|undefined,player:string,
  const out=['【作者已確認的背景設定簿】只補充原有故事未定義的背景；已接受故事、玩家設定及更正優先。未公開背景與私人秘密不等於角色已知；不要預定事件結果、強制新情節或重寫已發生歷史。'];
  const w=format(b.world,Math.min(2400,budget-200));if(w)out.push('世界背景\n'+w);
  for(const a of relevant.slice(0,3)){const remaining=budget-out.join('\n\n').length-30;if(remaining<100)break;const fields=format(b.characters[a.id],Math.min(1300,remaining));if(fields)out.push('人物：'+a.name+'\n'+fields);}
+ const ids=new Set(relevant.map(a=>a.id)),names=new Map(roster.map(a=>[a.id,a.name]));
+ for(const e of b.relations??[]){
+  if(!names.has(e.a)||!names.has(e.b)||!ids.has(e.a)&&!ids.has(e.b)&&!q.includes(norm(names.get(e.a)!))&&!q.includes(norm(names.get(e.b)!)))continue;
+  const line='人物關係（背景設定，不代表目前關係或已知資訊）：'+names.get(e.a)+' ↔ '+names.get(e.b)+'；'+e.history+'；'+names.get(e.a)+'觀點：'+(e.knowsA?e.perspectiveA:'不知此背景')+'；'+names.get(e.b)+'觀點：'+(e.knowsB?e.perspectiveB:'不知此背景')+'；'+(e.public?'共同公開背景':'非公開，只有標記知情者知道');
+  if(out.join('\n\n').length+line.length+2<=budget)out.push(line);
+ }
  return out.length>1?out.join('\n\n'):'';
 }
 /** Only the decision subject's own approved notes, never other profiles or
@@ -79,7 +99,17 @@ export function actorBible(n:Native,v:LocalBible|undefined,name:string){
  const b=validateLocalBible(v,n),matches=bibleRoster(n).filter(a=>a.name===name);
  if(matches.length!==1)return '';
  const notes=format(b.characters[matches[0].id]??{},2200);
- return notes?'【這位 NPC 自己的背景】'+notes+'\n僅作性格、價值與動機參考；既有故事、親身所知與實際能力資源優先。': '';
+ const id=matches[0].id,names=new Map(bibleRoster(n).map(a=>[a.id,a.name])),lines:string[]=[];
+ for(const e of b.relations??[]){
+  const ownA=e.a===id,ownB=e.b===id;
+  // No narrator history for non-public edges: only the actor's own view.
+  if(!ownA&&!ownB||ownA&&!e.knowsA||ownB&&!e.knowsB)continue;
+  const other=names.get(ownA?e.b:e.a);if(!other)continue;
+  const line=other+'：'+(e.public?e.history+'；':'')+(ownA?e.perspectiveA:e.perspectiveB);
+  if(lines.join('\n').length+line.length<1500)lines.push(line);
+ }
+ const context=[notes,lines.length?'本人所知的人際背景（不等於最新狀態）：\n'+lines.join('\n'):''].filter(Boolean).join('\n');
+ return context?'【這位 NPC 自己的背景】'+context+'\n僅作性格、價值與動機參考；既有故事、親身所知與實際能力資源優先。': '';
 }
 export function prepareBibleDraft(n:Native,v:LocalBible|undefined,id:string,model:string){
  const b=validateLocalBible(v,n),a=id?bibleRoster(n).find(x=>x.id===id):undefined;if(id&&!a)throw Error('人物不在目前世界名單');

@@ -5,6 +5,7 @@ import type {PilotRequest} from './generationQueuePilot.js';
 import {openNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
 import {WORLD_FIELDS,CHARACTER_FIELDS,bibleRoster,bibleEvidence,validateLocalBible,updateLocalBible,prepareBibleDraft,parseBibleDraft,parseBibleFields,type BibleFields} from './worldRuntimeLocalBibleR60.js';
+import {ensembleRoster,prepareEnsemble,parseEnsembleDraft,approveEnsemble,replaceRelations} from './worldRuntimeLocalEnsembleR61.js';
 import {localMemoryStatus} from './worldRuntimeLocalMemoryR57.js';
 import {getSitePrimary,resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 import {listVeniceTextModels} from './venice.js';
@@ -13,7 +14,7 @@ import {createLocalPortableZip,isPortableLocalArchive,restoreLocalPortableZip} f
 import {extractLocalMedia,mediaKey,type LocalMedia} from './worldRuntimeLocalMediaR55.js';
 import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
-const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;$('bible-status').textContent=v;};
+const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;$('bible-status').textContent=v;$('ensemble-status').textContent=v;};
 let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false,archive:unknown,showAll=false;
 let archiveReader:Awaited<ReturnType<typeof openNativeArchive>>|undefined,loadedMediaId:string|undefined;
 let mediaLinks=new Map<string,{asset:LocalMedia;url:string}>();
@@ -58,6 +59,23 @@ $('bible-draft').onclick=async()=>{if(busy||!confirm('使用目前模型額外�
  const charged={...save,revision:save.revision+1,unknownCharges:save.unknownCharges-1,spentUSD:save.spentUSD+result.usd,spentDiem:save.spentDiem+result.diem};await store.install(charged,save.revision);save=charged;
  setBibleFields(parseBibleDraft(result.raw,bibleTarget,prior));$('bible-dirty').textContent='草稿待確認';status('草稿已生成。請核對已有故事，修改後按確認並保存。');});}catch(e){status('設定草稿未保存：'+String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 
+const ensembleDialog=()=>$<HTMLDialogElement>('ensemble-dialog'),candidateInput=()=>$<HTMLTextAreaElement>('ensemble-candidate'),relationInput=()=>$<HTMLTextAreaElement>('ensemble-relations');
+let ensembleBase='',ensembleKey='',ensembleDraftIds:string[]=[],ensembleOriginalRelations='';
+const ensembleSelected=()=>Array.from($('ensemble-roster').querySelectorAll<HTMLInputElement>('input:checked')).map(x=>x.value);
+const ensembleDirty=()=>ensembleDialog().open&&(!!candidateInput().value.trim()||relationInput().value!==ensembleOriginalRelations);
+function resetEnsemble(){const b=validateLocalBible(save.bible,save.native);ensembleKey=save.native.key;ensembleBase=JSON.stringify(b);candidateInput().value='';ensembleDraftIds=[];relationInput().value=JSON.stringify(b.relations??[],null,2);ensembleOriginalRelations=relationInput().value;}
+function checkEnsemble(){if(save.pending||save.native.key!==ensembleKey||JSON.stringify(validateLocalBible(save.bible,save.native))!==ensembleBase)throw Error('故事或設定已變更，請重新開啟群像設定');}
+function renderEnsembleControls(){for(const id of ['ensemble-open','ensemble-close','ensemble-draft','ensemble-save','ensemble-replace','ensemble-candidate','ensemble-relations'])($<HTMLButtonElement>(id)).disabled=busy||!!save.pending;for(const i of $('ensemble-roster').querySelectorAll('input'))i.disabled=busy||!!save.pending;}
+$('ensemble-open').onclick=()=>{if(busy||save.pending)return;resetEnsemble();const roster=bibleRoster(save.native),box=$('ensemble-roster');box.replaceChildren();for(const [i,a] of roster.entries()){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=a.id;c.checked=i<6;c.style.width='auto';l.style.display='block';l.append(c,document.createTextNode(' '+a.name+'｜'+a.role));c.onchange=()=>{if(candidateInput().value.trim()){if(!confirm('修改人物選擇會清除未保存草稿，是否繼續？')){c.checked=!c.checked;return;}candidateInput().value='';ensembleDraftIds=[];}};box.append(l);}$('ensemble-names').textContent=roster.map(a=>a.id+'＝'+a.name).join('；');ensembleDialog().showModal();};
+function closeEnsemble(){if(!busy&&(!ensembleDirty()||confirm('放棄尚未保存的群像設定？')))ensembleDialog().close();}
+$('ensemble-close').onclick=closeEnsemble;ensembleDialog().oncancel=e=>{e.preventDefault();closeEnsemble();};
+$('ensemble-draft').onclick=async()=>{if(busy)return;try{const ids=ensembleSelected();ensembleRoster(save.native,ids);if(relationInput().value!==ensembleOriginalRelations)throw Error('請先保存或放棄關係修改');if(candidateInput().value.trim()&&!confirm('取代未保存草稿？'))return;if(!confirm('使用目前模型生成一批群像設定，會產生模型費用；需確認後才生效。'))return;busy=true;render();await lock(async()=>{await sync();checkEnsemble();const model=resolveLocalGeneration(save.generation,getSitePrimary(),save.archivePrimary).model,req=prepareEnsemble(save.native,save.bible,ids,model);
+ const pending={...save,revision:save.revision+1,unknownCharges:save.unknownCharges+1};await store.install(pending,save.revision);save=pending;status('正在生成群像設定草稿…');const r=await direct(req);
+ const charged={...save,revision:save.revision+1,unknownCharges:save.unknownCharges-1,spentUSD:save.spentUSD+r.usd,spentDiem:save.spentDiem+r.diem};await store.install(charged,save.revision);save=charged;
+ candidateInput().value=JSON.stringify(parseEnsembleDraft(r.raw,save.native,save.bible,ids),null,2);ensembleDraftIds=ids;status('群像草稿已生成，待確認。');});}catch(e){status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
+$('ensemble-save').onclick=async()=>{if(busy)return;try{if(relationInput().value!==ensembleOriginalRelations)throw Error('請先保存或放棄關係修改');const raw=candidateInput().value,ids=ensembleDraftIds.length?ensembleDraftIds:ensembleSelected();await lock(async()=>{await sync();checkEnsemble();const bible=approveEnsemble(raw,save.native,save.bible,ids),next=await validateLocalSave({...save,bible,revision:save.revision+1});await store.install(next,save.revision);save=next;resetEnsemble();await sync();status('群像設定已確認並保存。');});}catch(e){status(String(e));}};
+$('ensemble-replace').onclick=async()=>{if(busy)return;try{if(candidateInput().value.trim())throw Error('請先保存或放棄群像草稿');const raw=relationInput().value;await lock(async()=>{await sync();checkEnsemble();const bible=replaceRelations(raw,save.native,save.bible),next=await validateLocalSave({...save,bible,revision:save.revision+1});await store.install(next,save.revision);save=next;resetEnsemble();await sync();status('人物關係已更新。');});}catch(e){status(String(e));}};
+
 function render(){
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
@@ -83,7 +101,7 @@ function render(){
   $<HTMLTextAreaElement>('fixed').value=save.fixed;fixedBaseline=save.fixed;fixedKey=key;
  }
  $('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';
- renderNotes();renderGeneration();renderBibleControls();
+ renderNotes();renderGeneration();renderBibleControls();renderEnsembleControls();
  $<HTMLButtonElement>('send').disabled=busy||!!save.pending;
  $<HTMLButtonElement>('discard').hidden=!save.pending||busy;
  $<HTMLButtonElement>('save-fixed').disabled=busy||!!save.pending;
@@ -93,8 +111,8 @@ function render(){
  $<HTMLTextAreaElement>('player').disabled=busy||!!save.pending;
 }
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
-function resetView(){if(bibleDialog().open)bibleDialog().close();generationKey='';generationBaseline='';showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
-const confirmDraftLoss=()=>!(bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
+function resetView(){if(ensembleDialog().open)ensembleDialog().close();if(bibleDialog().open)bibleDialog().close();generationKey='';generationBaseline='';showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
+const confirmDraftLoss=()=>!(ensembleDirty()||bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();
