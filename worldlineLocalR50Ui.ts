@@ -4,6 +4,9 @@ import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {openNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
+import {getSitePrimary,resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
+import {listVeniceTextModels} from './venice.js';
+import {CHAT_MODEL_SETTINGS_STORAGE_KEY} from './chatModelSettings.js';
 import {createLocalPortableZip,isPortableLocalArchive,restoreLocalPortableZip} from './worldRuntimeLocalPortableR55.js';
 import {extractLocalMedia,mediaKey,type LocalMedia} from './worldRuntimeLocalMediaR55.js';
 import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
@@ -27,6 +30,10 @@ const renderNotes=()=>{const current=notes();for(const scope of noteScopes){if(!
 const draftDirty=()=>fixedBaseline!==undefined&&$<HTMLTextAreaElement>('fixed').value!==fixedBaseline;
 const scrollLatest=()=>{const story=$('story');story.scrollTop=story.scrollHeight;};
 const allowed=import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE==='1'&&import.meta.env?.VITE_AIGF_ATOMIC_TARGET==='pilot';
+let generationKey='',generationBaseline='';
+const generationInputs=():LocalGenerationSettings=>({model:$<HTMLSelectElement>('generation-model').value,maxTokens:Number($<HTMLInputElement>('generation-tokens').value),temperature:Number($<HTMLInputElement>('generation-temperature').value)});
+function generationOption(model:string){const select=$<HTMLSelectElement>('generation-model');if(model&&!Array.from(select.options).some(o=>o.value===model)){const opt=document.createElement('option');opt.value=model;opt.textContent=model;select.append(opt);}}
+function renderGeneration(){const stored=save.generation??{model:'',maxTokens:3200,temperature:.82},signature=JSON.stringify(stored);if(generationKey!==save.native.key||!generationBaseline||generationBaseline!==signature&&JSON.stringify(generationInputs())===generationBaseline){generationOption(stored.model);$<HTMLSelectElement>('generation-model').value=stored.model;$<HTMLInputElement>('generation-tokens').value=String(stored.maxTokens);$<HTMLInputElement>('generation-temperature').value=String(stored.temperature);generationKey=save.native.key;generationBaseline=signature;}const effective=resolveLocalGeneration(save.generation,getSitePrimary(),save.archivePrimary);$('generation-active').textContent='目前生效：'+effective.model+' ｜ '+effective.maxTokens+' tokens';$<HTMLOptionElement>('generation-follow').textContent='跟隨主站預設（'+resolveLocalGeneration(undefined,getSitePrimary(),save.archivePrimary).model+'）';for(const id of ['generation-model','generation-tokens','generation-temperature','generation-save','generation-refresh'])($<HTMLButtonElement>(id)).disabled=busy||!!save.pending;}
 function render(){
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
@@ -51,7 +58,7 @@ function render(){
   $<HTMLTextAreaElement>('fixed').value=save.fixed;fixedBaseline=save.fixed;fixedKey=key;
  }
  $('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';
- renderNotes();
+ renderNotes();renderGeneration();
  $<HTMLButtonElement>('send').disabled=busy||!!save.pending;
  $<HTMLButtonElement>('discard').hidden=!save.pending||busy;
  $<HTMLButtonElement>('save-fixed').disabled=busy||!!save.pending;
@@ -61,8 +68,8 @@ function render(){
  $<HTMLTextAreaElement>('player').disabled=busy||!!save.pending;
 }
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
-function resetView(){showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
-const confirmDraftLoss=()=>!(draftDirty()||noteScopes.some(noteDirty))||confirm('旁白設定尚未儲存，是否放棄修改？');
+function resetView(){generationKey='';generationBaseline='';showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
+const confirmDraftLoss=()=>!(draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();
@@ -82,7 +89,7 @@ async function direct(req:PilotRequest){
 $<HTMLFormElement>('login').onsubmit=async e=>{e.preventDefault();try{const password=$<HTMLInputElement>('password');const r=await fetch('/api/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:password.value})});password.value='';if(!r.ok)throw Error('網站密碼不正確');await init();}catch(e){status(String(e));}};
 $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('player'),text=player.value.trim();if(!text)return;busy=true;render();try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
- const next=await completeLocalTurn(pending,async req=>{status('正在向模型請求'+(req.max_completion_tokens===3200?'小說正文':'世界準備')+'…');return direct(req);},phase=>window.confirm('本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);});
+ const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm('本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary());
  await store.install(next,pending.revision);save=next;player.value='';status('已保存本機故事及世界狀態。');});
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};
@@ -106,6 +113,10 @@ $('search-button').onclick=()=>{
  for(const m of matches.slice(-50).reverse()){const button=document.createElement('button');button.className='secondary search-result';const text=String((m.content as {text?:string}).text??''),at=text.toLocaleLowerCase().indexOf(q);button.textContent=(m.role==='user'?'你：':'旁白：')+text.slice(Math.max(0,at-30),at+100);button.onclick=()=>{showAll=true;render();const target=Array.from($('story').querySelectorAll<HTMLElement>('article[data-message-id]')).find(a=>a.dataset.messageId===m.id);if(target){target.scrollIntoView({block:'center'});target.classList.add('search-hit');setTimeout(()=>target.classList.remove('search-hit'),1800);}};out.append(button);}
 };
 $<HTMLInputElement>('search-history').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click();}};
+$('generation-save').onclick=async()=>{if(busy)return;try{const value=generationInputs();resolveLocalGeneration(value,getSitePrimary(),save.archivePrimary);await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');if(JSON.stringify(save.generation??{model:'',maxTokens:3200,temperature:.82})!==generationBaseline)throw Error('模型設定已變更，請重新載入');await store.install({...save,generation:value,revision:save.revision+1},save.revision);generationBaseline=JSON.stringify(value);await sync();status('已保存生成設定。');});}catch(e){status(String(e));}};
+$('generation-refresh').onclick=async()=>{if(busy)return;const button=$<HTMLButtonElement>('generation-refresh');button.disabled=true;try{const models=await listVeniceTextModels();for(const m of models)generationOption(m.id);status('已載入 '+models.length+' 個模型選項。');}catch(e){status('無法讀取模型清單：'+String(e));}finally{button.disabled=busy||!!save.pending;}};
+window.addEventListener('storage',e=>{if(e.key===CHAT_MODEL_SETTINGS_STORAGE_KEY&&save)renderGeneration();});
+window.addEventListener('focus',()=>{if(save)renderGeneration();});
 $('export').onclick=async()=>{if(busy)return;busy=true;render();try{await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const media=await store.readMedia(save.mediaId);const zip=await createLocalPortableZip(save,media,(done,total)=>status('正在打包本機備份 '+done+'/'+total));const u=URL.createObjectURL(zip);const a=document.createElement('a');a.href=u;a.download='worldline-local-'+Date.now()+'.zip';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);status('已建立完整本機 ZIP 備份（'+media.length+' 個媒體檔案）。');});}catch(e){status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 $('import').onclick=()=>$<HTMLInputElement>('file').click();
 
@@ -132,8 +143,8 @@ $<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('
  }catch(e){hideImport();status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 $('import-confirm').onclick=async()=>{if(busy||!archive||!archiveReader||!confirmDraftLoss())return;const source=archive,reader=archiveReader,key=$<HTMLSelectElement>('import-world').value;busy=true;render();$<HTMLButtonElement>('import-confirm').disabled=true;$<HTMLButtonElement>('import-cancel').disabled=true;try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');
- const prepared=await prepareNativeImport(source,key);
- if(!confirm('匯入「'+prepared.title+'」的 '+prepared.count+' 條訊息？將進行一次收費模型請求，建立 '+prepared.roster.length+' 位既有 NPC 的未來計劃。圖片及附件會從 ZIP 本機讀取。'))return;
+ const prepared=await prepareNativeImport(source,key,getSitePrimary());
+ if(!confirm('匯入「'+prepared.title+'」的 '+prepared.count+' 條訊息？將進行一次收費模型請求，建立 '+prepared.roster.length+' 位既有 NPC 的未來計劃（模型：'+prepared.req.model+'）。圖片及附件會從 ZIP 本機讀取。'))return;
  const expected=save.revision;status('正在讀取所選世界圖片及附件…');const extracted=await extractLocalMedia(reader,prepared.native,(done,total)=>status('讀取圖片及附件 '+done+'/'+total));if(extracted.missing.length&&!confirm('有 '+extracted.missing.length+' 個引用檔案未在 ZIP 找到，仍然匯入故事？'))return;status('正在建立所選世界的 NPC 未來計劃…');
  const result=await direct(prepared.req);const initialized=await initializeLocalImport(prepared,result.raw,result);
  const mediaId=extracted.media.length?crypto.randomUUID():undefined;await store.replaceFromImport({...initialized.save,revision:expected+1,...(mediaId?{mediaId}:{})},expected,mediaId?extracted.media:undefined);resetView();hideImport();status('匯入成功，保留原有 '+prepared.count+' 條訊息及世界設定；已載入 '+extracted.media.length+' 個圖片及附件，缺少 '+extracted.missing.length+' 個。自主引擎由接駁時刻 T0 開始。');

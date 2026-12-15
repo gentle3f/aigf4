@@ -13,10 +13,11 @@ import type {PilotRequest} from './generationQueuePilot.js';
 import {WORLD_LEDGER_KEY,compileWorldLedger} from './worldLedger.js';
 import {compilePlayerPace} from './worldPacingLab.js';
 import {readDirector,formatDirector} from './worldlineDirector.js';
+import {resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 export const LOCAL_KEY='local-r50-harbor';
 export const LOCAL_FIXED='你是互動小說旁白。以自然繁體中文創作有畫面、有節奏的長篇網文，人物應有自己的志向、反應、生活與技藝。保持既有身份、能力、財產與因果。玩家自由選擇行動及節奏，不能代玩家作重大決定。不要把所有事情硬連到主線或反派，不要每次用懸念收尾。';
-export const LOCAL_MODEL='glm-5-3-flash-uncensored';
-export type LocalSave={schema:50;revision:number;mediaId?:string;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
+export const LOCAL_MODEL=resolveLocalGeneration().model;
+export type LocalSave={schema:50;revision:number;mediaId?:string;generation?:LocalGenerationSettings;archivePrimary?:string;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
 type Result={raw:string;usd:number;diem:number};
 type Generate=(req:PilotRequest)=>Promise<Result>;
 export async function createLocalHarbor():Promise<LocalSave>{
@@ -32,6 +33,7 @@ export async function createLocalHarbor():Promise<LocalSave>{
 }
 export async function validateLocalSave(s:LocalSave){
  if(s?.schema!==50||!Number.isSafeInteger(s.revision)||s.revision<0||typeof s.fixed!=='string'||s.fixed.length>16000||!Array.isArray(s.native?.history)||![s.spentUSD,s.spentDiem,s.unknownCharges].every(x=>Number.isFinite(x)&&x>=0))throw Error('LOCAL_SAVE_INVALID');
+ resolveLocalGeneration(s.generation,undefined,s.archivePrimary);
  const state=await inspectShadow(s.native);
  if(state.status!=='ready')throw Error('LOCAL_SAVE_'+state.status.toUpperCase());
  return s;
@@ -40,8 +42,9 @@ export const startLocalTurn=(s:LocalSave,player:string):LocalSave=>{
  if(s.pending||!player.trim()||player.length>6000)throw Error('LOCAL_TURN_INVALID');
  return {...s,revision:s.revision+1,pending:{id:crypto.randomUUID(),player:player.trim(),startedAt:Date.now()}};
 };
-export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{}):Promise<LocalSave>{
+export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string):Promise<LocalSave>{
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
+ const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
  const n=s.native,shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
  const input:Native={...n,history:[...n.history,{id:p.id,role:'user',createdAt:p.startedAt,content:{text:p.player}}]};
  const action=resolveAction(shadow.snapshot,p.player);let transcript:DynamicTranscript=nativeTranscript(p.player,p.id,action.elapsed,action.scene);
@@ -53,14 +56,14 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
   if(!proposal)break;
   if(i>=2)throw Error('LOCAL_PROPOSAL_LIMIT');
   if(!await approve(proposal.phase))throw Error('LOCAL_PROPOSAL_CANCELLED');
-  const r=await call({model:LOCAL_MODEL,messages:proposal.messages,max_completion_tokens:proposal.phase==='interpreting'?1600:proposal.phase==='reflecting'?3000:6200,temperature:.4,...config});
+  const r=await call({model:generation.model,messages:proposal.messages,max_completion_tokens:proposal.phase==='interpreting'?1600:proposal.phase==='reflecting'?3000:6200,temperature:.4,...config});
   transcript=appendProposal(shadow.snapshot,transcript,{phase:proposal.phase,...r});
  }
  const sources=n.history.map(m=>({id:m.id,role:m.role==='user'?'user' as const:m.role==='model'?'model' as const:'system' as const,content:{text:(m.content as {text?:string})?.text}}));
  const variable=[buildWorldlineVariablePrompt(w),compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
  const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true});
  if(!draft?.systemText)throw Error('LOCAL_WORLD_CONTEXT_REQUIRED');
- const req:PilotRequest={model:LOCAL_MODEL,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:3200,temperature:.82,...config};
+ const req:PilotRequest={model:generation.model,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:generation.maxTokens,temperature:generation.temperature,...config};
  const bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
  const r=await call(req);
  const prose=normalizeHongKongTraditional(extractWardrobeEnvelope(r.raw,{user:'',characters:{}},[]).visibleText).trim();

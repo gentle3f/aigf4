@@ -5,7 +5,8 @@ import {WORLD_LEDGER_KEY,scopedWorldLedger} from './worldLedger.js';
 import {nativeSeedContext,nativeSeedReview,initializeNativeShadow,type Native} from './worldRuntimeNativeBridgeLab.js';
 import {storeShadowOnCopy} from './worldRuntimeServerBridgeLab.js';
 import {COMPACT_NATIVE_SEED_PROMPT_R42} from './worldRuntimeCompactSeedR42.js';
-import {LOCAL_FIXED,LOCAL_MODEL,validateLocalSave,type LocalSave} from './worldRuntimeLocalR50.js';
+import {LOCAL_FIXED,validateLocalSave,type LocalSave} from './worldRuntimeLocalR50.js';
+import {resolveLocalGeneration,readPrimary} from './worldRuntimeLocalGenerationR56.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 // The archive itself has no fixed byte cap. Only the selected JSON is decoded.
 export const MAX_LOCAL_JSON_BYTES=256*1024*1024;
@@ -98,7 +99,7 @@ export function listNativeImports(raw:unknown){
  const a=raw as Record<string,any>,registry=parseWorldlineRegistry(a.appSettings[WORLDLINE_SETTING_KEY]);
  return Object.entries(registry.records).flatMap(([key,r])=>safe(key)&&r.world&&Array.isArray(a.chatHistories[key])?[{key,title:r.world.title,count:a.chatHistories[key].length,paused:r.world.paused}]:[]);
 }
-export async function prepareNativeImport(raw:unknown,key:string){
+export async function prepareNativeImport(raw:unknown,key:string,sitePrimary?:string){
  if(!listNativeImports(raw).some(x=>x.key===key))fail('找不到選定世界');
  const a=raw as Record<string,any>,history=structuredClone(a.chatHistories[key]),settings:Record<string,string>={};
  if(history.length<2||history.length>20000||history.some((m:any)=>!object(m)||!safe(m.id)||!['user','model','system','god-mode'].includes(m.role)||!Number.isSafeInteger(m.createdAt)||m.createdAt<1||!object(m.content))||new Set(history.map((m:any)=>m.id)).size!==history.length)fail('舊存檔訊息身份或順序未能確認；原檔不變');
@@ -116,14 +117,15 @@ export async function prepareNativeImport(raw:unknown,key:string){
  const n:Native={key,payload:{appSettings:settings},history};
  const ctx=await nativeSeedContext(n),names=ctx.knownNpcNames.map(x=>x.name),roster=names.filter(x=>x&&names.filter(y=>y===x).length===1).slice(0,8);
  if(roster.length<3)fail('此存檔未有三位已確認的 NPC，暫不自動建立世界引擎');
- const req:PilotRequest={model:LOCAL_MODEL,messages:[{role:'system',content:COMPACT_NATIVE_SEED_PROMPT_R42+'\nactors 必須恰好 '+roster.length+' 項，依次逐字使用 '+JSON.stringify(roster)+'。'},{role:'user',content:JSON.stringify({title:w.title,premise:w.premise,location:w.location,player:w.protagonist,ability:w.ability,inventory:w.inventory,npcs:ctx.knownNpcNames.filter(x=>roster.includes(x.name)),worldRules:w.worldRules,facts:w.facts,threads:w.threads,evidence:ctx.evidence.slice(-60),recent:ctx.recent.map(m=>({...m,content:{text:m.content.text?.slice(-3000)}}))})}],max_completion_tokens:3200,temperature:.4,reasoning_effort:'none',venice_parameters:{include_venice_system_prompt:false,disable_thinking:true,strip_thinking_response:true,enable_web_search:'off',enable_web_scraping:false,enable_web_citations:false}};
- return {native:n,fixed,req,title:w.title,count:history.length,roster,media:history.filter((m:any)=>m.content.imageUrl||m.content.imageAssetId||m.content.attachments?.length||m.content.videoUrl).length};
+ const archivePrimary=readPrimary(a.appSettings.aigf4ChatModelSettingsV1);
+ const req:PilotRequest={model:resolveLocalGeneration(undefined,sitePrimary,archivePrimary).model,messages:[{role:'system',content:COMPACT_NATIVE_SEED_PROMPT_R42+'\nactors 必須恰好 '+roster.length+' 項，依次逐字使用 '+JSON.stringify(roster)+'。'},{role:'user',content:JSON.stringify({title:w.title,premise:w.premise,location:w.location,player:w.protagonist,ability:w.ability,inventory:w.inventory,npcs:ctx.knownNpcNames.filter(x=>roster.includes(x.name)),worldRules:w.worldRules,facts:w.facts,threads:w.threads,evidence:ctx.evidence.slice(-60),recent:ctx.recent.map(m=>({...m,content:{text:m.content.text?.slice(-3000)}}))})}],max_completion_tokens:3200,temperature:.4,reasoning_effort:'none',venice_parameters:{include_venice_system_prompt:false,disable_thinking:true,strip_thinking_response:true,enable_web_search:'off',enable_web_scraping:false,enable_web_citations:false}};
+ return {native:n,fixed,req,archivePrimary,title:w.title,count:history.length,roster,media:history.filter((m:any)=>m.content.imageUrl||m.content.imageAssetId||m.content.attachments?.length||m.content.videoUrl).length};
 }
 export async function initializeLocalImport(prepared:Awaited<ReturnType<typeof prepareNativeImport>>,raw:string,cost:{usd:number;diem:number}){
  if(![cost.usd,cost.diem].every(x=>Number.isFinite(x)&&x>=0))fail('模型費用未確認');
  const n=prepared.native,worldId='r25-import-'+crypto.randomUUID(),review=await nativeSeedReview(n,raw,worldId);
  if(JSON.stringify(review.actors.map(x=>x.name))!==JSON.stringify(prepared.roster))fail('NPC 名單與原有世界不一致');
  const shadow=await initializeNativeShadow(n,raw,worldId,review.reviewDigest);
- const save:LocalSave={schema:50,revision:0,native:{...n,payload:storeShadowOnCopy(n.payload,n.key,shadow)},fixed:prepared.fixed,pending:null,spentUSD:cost.usd,spentDiem:cost.diem,unknownCharges:0};
+ const save:LocalSave={schema:50,revision:0,native:{...n,payload:storeShadowOnCopy(n.payload,n.key,shadow)},fixed:prepared.fixed,...(prepared.archivePrimary?{archivePrimary:prepared.archivePrimary}:{}),pending:null,spentUSD:cost.usd,spentDiem:cost.diem,unknownCharges:0};
  return {save:await validateLocalSave(save),actors:review.actors.map(x=>x.name)};
 }
