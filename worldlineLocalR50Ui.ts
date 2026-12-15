@@ -4,6 +4,7 @@ import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {openNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
+import {localMemoryStatus} from './worldRuntimeLocalMemoryR57.js';
 import {getSitePrimary,resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 import {listVeniceTextModels} from './venice.js';
 import {CHAT_MODEL_SETTINGS_STORAGE_KEY} from './chatModelSettings.js';
@@ -41,6 +42,7 @@ function render(){
  if(fixedKey!==key)directorBaseline=undefined;
  const world=getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],key);
  $('world-info').textContent=world?['目前位置：'+(world.location||'未記錄'),'能力：'+(world.ability||'未記錄'),'物品：'+(world.inventory.join('、')||'無'),'已知人物：'+(world.npcs.map(n=>n.name).join('、')||'無')].join('\n'):'';
+ const memory=localMemoryStatus(save.native);$('memory-status').textContent='長期記憶：已整理 '+memory.processed+'／'+memory.total+' 條文字訊息'+(memory.partial?'（'+memory.partial+' 條部分整理）':'')+'；每 4 個已完成回合檢查舊訊息，額外請求先確認。';
  $('usage').textContent='本機累計模型費用：US$'+save.spentUSD.toFixed(4)+(save.spentDiem?' ／ '+save.spentDiem+' DIEM':'')+(save.unknownCharges?' ｜ '+save.unknownCharges+' 次未確認收費':'');
  // Do not recreate the long transcript when only busy state or controls change.
  const unchanged=renderedKey===key&&renderedAll===showAll&&renderedPending===pending&&renderedHistory?.length===history.length&&renderedHistory?.at(-1)?.id===history.at(-1)?.id;
@@ -81,6 +83,7 @@ const lock=async<T>(fn:()=>Promise<T>):Promise<T>=>{if(!navigator.locks)throw Er
 async function direct(req:PilotRequest){
  // Synchronous authenticated proxy only; no queue parameter, no VPS or cloud RPC.
  const r=await fetch('/api/venice-chat',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...req,stream:false}),signal:AbortSignal.timeout(240000)});
+ if(r.status===429){const h=r.headers.get('Retry-After');const delay=h&&/^\d{1,6}$/.test(h)?'（服務商建議 '+h+' 秒後再試）':'';throw Error('模型服務暫時限制請求 HTTP 429'+delay+'，本輪保留，不會自動重送');}
  if(!r.ok)throw Error('模型請求失敗 HTTP '+r.status);
  const j=await r.json(),choice=j.choices?.[0],raw=choice?.message?.content,cost=j.cost;
  if(j.model!==req.model||choice?.finish_reason!=='stop'||typeof raw!=='string'||!raw.trim()||!cost||![cost.usd,cost.diem].every(x=>Number.isFinite(x)&&x>=0))throw Error('模型回覆未完整或費用未確認，本輪不會提交');
@@ -89,7 +92,7 @@ async function direct(req:PilotRequest){
 $<HTMLFormElement>('login').onsubmit=async e=>{e.preventDefault();try{const password=$<HTMLInputElement>('password');const r=await fetch('/api/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:password.value})});password.value='';if(!r.ok)throw Error('網站密碼不正確');await init();}catch(e){status(String(e));}};
 $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('player'),text=player.value.trim();if(!text)return;busy=true;render();try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
- const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm('本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary());
+ const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說重複了已接受的段落，未提交。是否額外請求一次重新生成？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary());
  await store.install(next,pending.revision);save=next;player.value='';status('已保存本機故事及世界狀態。');});
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};

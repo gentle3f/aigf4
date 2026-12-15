@@ -7,12 +7,13 @@ import {readNativeShadow,storeShadowOnCopy} from './worldRuntimeServerBridgeLab.
 import {inspectShadow} from './worldRuntimeCloudBridgeLab.js';
 import {nativeTranscript,nextNativeProposal,appendProposal,type DynamicTranscript} from './worldRuntimeNativeDynamicLab.js';
 import {resolveAction} from './worldRuntimeDynamicLab.js';
-import {normalizeHongKongTraditional} from './traditionalChinese.js';
+import {normalizeLocalProse,localProseRepetition} from './worldRuntimeLocalQualityR57.js';
 import {extractWardrobeEnvelope} from './wardrobe.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {WORLD_LEDGER_KEY,compileWorldLedger} from './worldLedger.js';
 import {compilePlayerPace} from './worldPacingLab.js';
 import {readDirector,formatDirector} from './worldlineDirector.js';
+import {prepareLocalMemory,applyLocalMemory,localSources} from './worldRuntimeLocalMemoryR57.js';
 import {resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 export const LOCAL_KEY='local-r50-harbor';
 export const LOCAL_FIXED='你是互動小說旁白。以自然繁體中文創作有畫面、有節奏的長篇網文，人物應有自己的志向、反應、生活與技藝。保持既有身份、能力、財產與因果。玩家自由選擇行動及節奏，不能代玩家作重大決定。不要把所有事情硬連到主線或反派，不要每次用懸念收尾。';
@@ -45,11 +46,13 @@ export const startLocalTurn=(s:LocalSave,player:string):LocalSave=>{
 export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string):Promise<LocalSave>{
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
  const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
- const n=s.native,shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
- const input:Native={...n,history:[...n.history,{id:p.id,role:'user',createdAt:p.startedAt,content:{text:p.player}}]};
+ let n=s.native;const shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
  const action=resolveAction(shadow.snapshot,p.player);let transcript:DynamicTranscript=nativeTranscript(p.player,p.id,action.elapsed,action.scene);
  let usd=0,diem=0;
  const call=async(req:PilotRequest)=>{const r=await generate(req);if(!r.raw.trim()||![r.usd,r.diem].every(x=>Number.isFinite(x)&&x>=0))throw Error('LOCAL_PROVIDER_RESULT_INVALID');usd+=r.usd;diem+=r.diem;await onReceipt(r);return r;};
+ // Optional bounded extraction, included in the same final atomic commit.
+ if(shadow.accepted.length>0&&shadow.accepted.length%4===0){const memory=prepareLocalMemory(n,generation.model,'automatic');if(memory&&await approve('memory')){const r=await call(memory.req);n=applyLocalMemory(n,memory,r.raw).native;}}
+ const input:Native={...n,history:[...n.history,{id:p.id,role:'user',createdAt:p.startedAt,content:{text:p.player}}]};
  const config={reasoning_effort:'none' as const,venice_parameters:{include_venice_system_prompt:false,disable_thinking:true,strip_thinking_response:true,enable_web_search:'off' as const,enable_web_scraping:false,enable_web_citations:false}};
  for(let i=0;;i++){
   const proposal=nextNativeProposal(shadow.snapshot,transcript,n.history);
@@ -59,14 +62,22 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
   const r=await call({model:generation.model,messages:proposal.messages,max_completion_tokens:proposal.phase==='interpreting'?1600:proposal.phase==='reflecting'?3000:6200,temperature:.4,...config});
   transcript=appendProposal(shadow.snapshot,transcript,{phase:proposal.phase,...r});
  }
- const sources=n.history.map(m=>({id:m.id,role:m.role==='user'?'user' as const:m.role==='model'?'model' as const:'system' as const,content:{text:(m.content as {text?:string})?.text}}));
+ const sources=localSources(n);
  const variable=[buildWorldlineVariablePrompt(w),compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
  const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true});
  if(!draft?.systemText)throw Error('LOCAL_WORLD_CONTEXT_REQUIRED');
- const req:PilotRequest={model:generation.model,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:generation.maxTokens,temperature:generation.temperature,...config};
- const bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
- const r=await call(req);
- const prose=normalizeHongKongTraditional(extractWardrobeEnvelope(r.raw,{user:'',characters:{}},[]).visibleText).trim();
+ let req:PilotRequest={model:generation.model,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:generation.maxTokens,temperature:generation.temperature,...config};
+ let bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
+ const names=[...w.npcs.map(x=>x.name),...Object.values(shadow.snapshot.meta.actorNames),w.protagonist.split(/[，,、；;：:。]/u)[0]];
+ const normalize=(raw:string)=>normalizeLocalProse(extractWardrobeEnvelope(raw,{user:'',characters:{}},[]).visibleText,names).trim();
+ const recent=n.history.filter(m=>m.role==='model').slice(-4).map(m=>String((m.content as {text?:string}).text??''));
+ let prose=normalize((await call(req)).raw);
+ if(localProseRepetition(prose,recent,p.player)){
+  if(!await approve('rewrite'))throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED');
+  req={...req,messages:[...req.messages.slice(0,2),{role:'system',content:'上一個候選回覆重複了既有段落，未被接受。直接承接最後已接受故事的結尾，實際回應最新玩家行動；只寫新的進展，勿重述已完成動作或沿用上一段開頭。保持原有時間及世界事件，不以跳時間、增加危機或替玩家作決定解決重複。'},...req.messages.slice(2)]};
+  bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
+  prose=normalize((await call(req)).raw);if(localProseRepetition(prose,recent,p.player))throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED');
+ }
  if(!prose||prose.length>40000||/<\/?npc_cutaway\b/i.test(prose))throw Error('LOCAL_PROSE_INVALID');
  const result=await finalizeNativeShadow(shadow,bound,input,req,{jobId:draft.jobId,replyId:draft.replyId,content:{text:prose},at:Date.now()});
  const next:LocalSave={...s,revision:s.revision+1,pending:null,native:{key:n.key,history:result.history,payload:storeShadowOnCopy(result.payload,n.key,result.shadow)},spentUSD:s.spentUSD+usd,spentDiem:s.spentDiem+diem};

@@ -1,8 +1,14 @@
-/** Local narration contract. No mandatory markup or fixed player frame.
- * Facts and time remain from the engine; prose is model-authored. */
+/** Local-only prose projection: distinguish the reader's view from the
+ * character's knowledge, and continue the latest action rather than replay. */
 export function localNovelContext(context:string){
- const marker='【本輪玩家／世界分離模式：R43】';
- const i=context.indexOf(marker);
- if(i<0)return context+'\n\n請寫連貫的小說正文，以具體場面、人物反應、對話與自然細節呈現結果。不要逐項複述引擎清單，不要輸出程式標籤。篇幅隨場面需要，自然充實，不刻意拖延。';
- return context.slice(0,i).trim()+'\n\n【敘事安排】本輪玩家只休息。請以小說正文描寫休息的自然經過，不替玩家作任何新決定，不增加付款、住宿承諾、工作、對話或行程。若本輪有新完成的可見 NPC 事件，從中選擇有內容的事件，以自然的獨立場景展開，寫出人物自己的行動、反應、技藝與對話；不把玩家帶入，也不令玩家自動知道。可交錯場景或順敘，不限固定開頭、標籤或格式。讓讀者看到實際成果而非報告摘要。有豐富內容時可寫數百字以上，無事件時自然描寫安靜休息，不憑空增加任務。只輸出小說正文。';
+ const marker='【本輪玩家／世界分離模式：R43】',i=context.indexOf(marker);
+ const base=(i<0?context:context.slice(0,i)).trim();
+ const guidance=[
+ '【敘事視角】玩家的行動、讀者看到的場景、玩家實際掌握的資訊是三件不同的事。正文明確分隔不同地點的鏡頭；讀者可知道公開或當地可接觸的事件，但玩家只在可信消息渠道建立後才知道。切換鏡頭不代表玩家移動。',
+ '【本輪增量】從上一段的結尾接續，以最新玩家行動為首要依據。研究或工作就寫該工作的具體新觀察、步驟、結果或限制；停止工作就轉向指定的下一個行動。不可重新演出已完成的動作、重複上一段開場、把環境描寫當成工作進展。時間不變亦可有細微進展。',
+ '【世界鏡頭】若本輪有新完成的可見引擎事件，可選一至數個有內容的事件，寫成真正發生於其地點的獨立場景，呈現 NPC 的技藝、成果和自然反應，不必安排玩家碰見他們。舊事件只可作歷史背景；沒有新事件不必硬插鏡頭。不要因展示世界而中斷玩家的工作。',
+ '只輸出連貫小說正文，篇幅按場面所需；不逐項複述引擎清單，不輸出程式標籤。'
+ ];
+ if(i>=0)guidance.unshift('玩家本輪只休息：自然描寫已授權的休息經過，不增加付款、住宿承諾、工作、對話或行程；有合適新完成的 NPC 事件時，優先以獨立鏡頭呈現至少一個實際成果。');
+ return base+'\n\n'+guidance.join('\n');
 }
