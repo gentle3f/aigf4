@@ -88,8 +88,9 @@ export async function initializeNativeShadow(n:Native,raw:string,worldId:string,
  if(r.reviewDigest!==reviewDigest)throw Error('NATIVE_SEED_REVIEW_CHANGED');
  return {schema:31,anchor:r.anchor,snapshot:r.snapshot,actorBindings:r.actors,accepted:[]};
 }
+import {localNovelContext} from './worldRuntimeLocalProseR50.js';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean}):Promise<Draft|null>{
+export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean;localProse?:boolean}):Promise<Draft|null>{
  if(!opts.enabled)return null;
  const w=active(n),settings=readFullPromptSettings(readStore(n.payload),n.key);
  // A current-turn complete variable override takes precedence; do not
@@ -114,7 +115,10 @@ export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated
  const prepared=proposal?.prep??prepareWorldTurn(shadow.snapshot.world,{turnId:user.id,elapsed:opts.elapsed,scene:opts.scene});
  const director=readDirector(readStore(n.payload),n.key);
  const worldDigest=await digestWorldlineContext(w,projectWorld(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources(n),w.canonArchived),{director,fixedPrompt:settings.fixedPrompt,variableOverride:settings.variableOverride});
- const appended=proposal?{...parts,variable:parts.variable+'\n\n'+proposal.context}:appendWorldEvents(parts,prepared,true);
+ // The local novel path keeps the same causal projection but lets the
+ // narrator write full prose instead of the R43 tagged rest renderer.
+ const context=proposal&&opts.localProse?localNovelContext(proposal.context):proposal?.context;
+ const appended=proposal?{...parts,variable:parts.variable+'\n\n'+context}:appendWorldEvents(parts,prepared,true);
  // Always show explicit time, even when there are no new events.
  const result={...appended,variable:appended.variable+'\n\n【自主世界試驗】自接駁基準起累計虛構時間 '+prepared.next.loop.lab.tick+' 小時；本輪推進 '+opts.elapsed+' 小時。此數值不改寫既有故事時間。'};
  const draft={shadow:structuredClone(shadow),input:structuredClone(n),prepared,parts:result,worldDigest,userId:user.id,jobId:opts.jobId,replyId:opts.replyId,directorNextId:director.next?.id,...(dynamic?{dynamic:structuredClone(dynamic)}:{}),...(opts.appendixOnly?{systemText:result.variable.slice(parts.variable.length).trim()}: {})};

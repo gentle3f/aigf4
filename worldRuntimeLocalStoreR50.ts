@@ -1,0 +1,16 @@
+import type {LocalSave} from './worldRuntimeLocalR50.js';
+type Row={save:LocalSave;known:{usd:number;diem:number}};
+/** Separate IndexedDB, one transaction for the accepted reply and engine.
+ * No access to regular Worldline browser data or cloud. */
+export async function openLocalR50Store(){
+ const db=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('aigf-r50-local-beta',1);r.onupgradeneeded=()=>r.result.createObjectStore('game');r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result);});
+ const read=()=>new Promise<Row|undefined>((resolve,reject)=>{const tx=db.transaction('game','readonly'),r=tx.objectStore('game').get('active');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+ const change=(fn:(current:Row|undefined)=>Row)=>new Promise<Row>((resolve,reject)=>{
+  const tx=db.transaction('game','readwrite'),store=tx.objectStore('game'),r=store.get('active');let next:Row;let cause:unknown;
+  r.onsuccess=()=>{try{next=fn(r.result);store.put(next,'active');}catch(e){cause=e;tx.abort();}};
+  tx.oncomplete=()=>resolve(next);tx.onabort=()=>reject(cause??tx.error??Error('LOCAL_WRITE_ABORTED'));tx.onerror=()=>reject(tx.error);
+ });
+ const install=(save:LocalSave,expected:number|null)=>change(current=>{if((current?.save.revision??null)!==expected)throw Error('LOCAL_SAVE_CHANGED');return {save,known:{usd:0,diem:0}};});
+ const receipt=(id:string,cost:{usd:number;diem:number})=>change(current=>{if(!current||current.save.pending?.id!==id)throw Error('LOCAL_PENDING_CHANGED');return {...current,known:{usd:current.known.usd+cost.usd,diem:current.known.diem+cost.diem}};});
+ return {read,install,receipt,close:()=>db.close()};
+}
