@@ -4,10 +4,19 @@ import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {readNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
+import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
-const status=(v:string)=>{$('status').textContent=v;};
+const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;};
 let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false,archive:unknown,showAll=false;
 let renderedHistory:LocalSave['native']['history']|undefined,renderedPending='',renderedAll=false,renderedKey='',fixedBaseline:string|undefined,fixedKey='';
+const noteScopes=['standing','next'] as const;
+type NoteScope=typeof noteScopes[number];
+let directorBaseline:DirectorPreferences|undefined;
+const noteInput=(scope:NoteScope)=>$<HTMLTextAreaElement>('director-'+scope);
+const directorStore=(settings:Record<string,string>)=>({getItem:(k:string)=>settings[k]??null,setItem:(k:string,v:string)=>{settings[k]=v;},removeItem:(k:string)=>{delete settings[k];}});
+const notes=()=>readDirector(directorStore(save.native.payload.appSettings),save.native.key);
+const noteDirty=(scope:NoteScope)=>directorBaseline!==undefined&&noteInput(scope).value!==(directorBaseline[scope]?.text??'');
+const renderNotes=()=>{const current=notes();for(const scope of noteScopes){if(!directorBaseline||!noteDirty(scope)){noteInput(scope).value=current[scope]?.text??'';if(directorBaseline)directorBaseline[scope]=current[scope];}noteInput(scope).disabled=busy||!!save.pending;$<HTMLButtonElement>('save-'+scope).disabled=busy||!!save.pending;$<HTMLButtonElement>('clear-'+scope).disabled=busy||!!save.pending;$('dirty-'+scope).textContent=noteDirty(scope)?'有未儲存修改':current[scope]?'已生效':'未設定';}if(!directorBaseline)directorBaseline=current;};
 const draftDirty=()=>fixedBaseline!==undefined&&$<HTMLTextAreaElement>('fixed').value!==fixedBaseline;
 const scrollLatest=()=>{const story=$('story');story.scrollTop=story.scrollHeight;};
 const allowed=import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE==='1'&&import.meta.env?.VITE_AIGF_ATOMIC_TARGET==='pilot';
@@ -15,6 +24,7 @@ function render(){
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
  const story=$('story'),key=save.native.key,history=save.native.history,pending=save.pending?.id??'';
+ if(fixedKey!==key)directorBaseline=undefined;
  const world=getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],key);
  $('world-info').textContent=world?['目前位置：'+(world.location||'未記錄'),'能力：'+(world.ability||'未記錄'),'物品：'+(world.inventory.join('、')||'無'),'已知人物：'+(world.npcs.map(n=>n.name).join('、')||'無')].join('\n'):'';
  $('usage').textContent='本機累計模型費用：US$'+save.spentUSD.toFixed(4)+(save.spentDiem?' ／ '+save.spentDiem+' DIEM':'')+(save.unknownCharges?' ｜ '+save.unknownCharges+' 次未確認收費':'');
@@ -24,7 +34,7 @@ function render(){
   const keepScroll=renderedKey===key&&renderedAll!==showAll,oldHeight=story.scrollHeight,oldTop=story.scrollTop;
   story.replaceChildren();
   if(!showAll&&history.length>100){const more=document.createElement('button');more.textContent='顯示全部 '+history.length+' 條訊息';more.className='secondary';more.onclick=()=>{showAll=true;render();};story.append(more);}
-  for(const m of (showAll?history:history.slice(-100))){const a=document.createElement('article');a.className=m.role==='user'?'user':'';const label=document.createElement('strong');label.textContent=m.role==='user'?'你':m.role==='model'?'旁白':m.role==='god-mode'?'導演':'系統';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));story.append(a);}
+  for(const m of (showAll?history:history.slice(-100))){const a=document.createElement('article');a.className=m.role==='user'?'user':'';a.dataset.messageId=m.id;const label=document.createElement('strong');label.textContent=m.role==='user'?'你':m.role==='model'?'旁白':m.role==='god-mode'?'導演':'系統';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));story.append(a);}
   if(save.pending){const a=document.createElement('article');a.className='user pending';a.id='pending-message';const label=document.createElement('strong');label.textContent=busy?'你・生成中':'你・尚未完成';a.append(label,document.createTextNode(save.pending.player));story.append(a);}
   renderedHistory=history;renderedPending=pending;renderedAll=showAll;renderedKey=key;
   if(keepScroll)story.scrollTop=oldTop+story.scrollHeight-oldHeight;else scrollLatest();
@@ -34,6 +44,7 @@ function render(){
   $<HTMLTextAreaElement>('fixed').value=save.fixed;fixedBaseline=save.fixed;fixedKey=key;
  }
  $('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';
+ renderNotes();
  $<HTMLButtonElement>('send').disabled=busy||!!save.pending;
  $<HTMLButtonElement>('discard').hidden=!save.pending||busy;
  $<HTMLButtonElement>('save-fixed').disabled=busy||!!save.pending;
@@ -43,8 +54,8 @@ function render(){
  $<HTMLTextAreaElement>('player').disabled=busy||!!save.pending;
 }
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
-function resetView(){showAll=false;renderedHistory=undefined;fixedBaseline=undefined;fixedKey='';renderedKey='';}
-const confirmDraftLoss=()=>!draftDirty()||confirm('旁白設定尚未儲存，是否放棄修改？');
+function resetView(){showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
+const confirmDraftLoss=()=>!(draftDirty()||noteScopes.some(noteDirty))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();
@@ -69,6 +80,25 @@ $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};
 $('save-fixed').onclick=async()=>{const fixed=$<HTMLTextAreaElement>('fixed').value;try{await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');await store.install({...save,fixed,revision:save.revision+1},save.revision);fixedBaseline=fixed;await sync();status('已保存寫作設定。');});}catch(e){status(String(e));}};
+// Reuse the original Worldline director data format without touching localStorage/cloud.
+for(const scope of noteScopes){
+ noteInput(scope).oninput=()=>{$('dirty-'+scope).textContent=noteDirty(scope)?'有未儲存修改':'已儲存';};
+ const persist=async(clear=false)=>{if(busy||!directorBaseline)return;const value=clear?'':noteInput(scope).value,expected=directorBaseline[scope]?.id;
+ try{await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');if(notes()[scope]?.id!==expected)throw Error('導演設定已在其他分頁更新，請重新載入後再修改。');
+ const appSettings={...save.native.payload.appSettings};const updated=saveDirector(directorStore(appSettings),save.native.key,scope,value);
+ const candidate=await validateLocalSave({...save,revision:save.revision+1,native:{...save.native,payload:{...save.native.payload,appSettings}}});
+ await store.install(candidate,save.revision);directorBaseline![scope]=updated[scope];noteInput(scope).value=updated[scope]?.text??'';await sync();status(value.trim()?'已保存導演指令。':'已清除導演指令。');});}catch(e){status(String(e));}};
+ $('save-'+scope).onclick=()=>persist();$('clear-'+scope).onclick=()=>persist(true);
+}
+$('director-open').onclick=()=>{const d=$<HTMLDialogElement>('director-dialog');if(!d.open)d.showModal();};
+$('director-close').onclick=()=>$<HTMLDialogElement>('director-dialog').close();
+$('search-button').onclick=()=>{
+ const q=$<HTMLInputElement>('search-history').value.trim().toLocaleLowerCase(),out=$('search-results');out.replaceChildren();if(!q||!save)return;
+ const matches=save.native.history.filter(m=>String((m.content as {text?:string}).text??'').toLocaleLowerCase().includes(q));
+ const summary=document.createElement('p');summary.textContent='找到 '+matches.length+' 條訊息'+(matches.length>50?'，顯示最近 50 條':'');out.append(summary);
+ for(const m of matches.slice(-50).reverse()){const button=document.createElement('button');button.className='secondary search-result';const text=String((m.content as {text?:string}).text??''),at=text.toLocaleLowerCase().indexOf(q);button.textContent=(m.role==='user'?'你：':'旁白：')+text.slice(Math.max(0,at-30),at+100);button.onclick=()=>{showAll=true;render();const target=Array.from($('story').querySelectorAll<HTMLElement>('article[data-message-id]')).find(a=>a.dataset.messageId===m.id);if(target){target.scrollIntoView({block:'center'});target.classList.add('search-hit');setTimeout(()=>target.classList.remove('search-hit'),1800);}};out.append(button);}
+};
+$<HTMLInputElement>('search-history').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click();}};
 $('export').onclick=async()=>{try{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const u=URL.createObjectURL(new Blob([JSON.stringify(save,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='worldline-local-r50-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(e){status(String(e));}};
 $('import').onclick=()=>$<HTMLInputElement>('file').click();
 
