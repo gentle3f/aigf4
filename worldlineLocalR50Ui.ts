@@ -2,7 +2,7 @@ import {createLocalHarbor,validateLocalSave,startLocalTurn,completeLocalTurn,aba
 import {openLocalR50Store} from './worldRuntimeLocalStoreR50.js';
 import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
-import {readNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport} from './worldRuntimeLocalImportR51.js';
+import {readNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
 import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -109,17 +109,18 @@ function importSummary(){
  $('import-summary').textContent=entry?entry.title+'｜'+entry.count+' 條原有訊息。只複製所選故事；圖片、附件檔案不會載入。建立 NPC 未來計劃需一次模型請求（只傳送相關世界設定及近期文字）。原始 ZIP 和正式存檔不會改動。':'請選擇有效世界';
 }
 $('import-world').onchange=importSummary;
-$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy)return;hideImport();try{
- if(file.size>64*1024*1024)throw Error('存檔過大');
+$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy)return;hideImport();busy=true;render();try{
  if(file.name.toLowerCase().endsWith('.zip')){
-  archive=await readNativeArchive(await file.arrayBuffer());const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
+  status('正在分段讀取 ZIP 內的故事資料（'+(file.size/1048576).toFixed(1)+' MiB）…');
+  archive=await readNativeArchive(file);const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
   const select=$<HTMLSelectElement>('import-world');select.replaceChildren();for(const row of rows){const opt=document.createElement('option');opt.value=row.key;opt.textContent=row.title+'（'+row.count+' 條訊息）'+(row.paused?'・暫停':'');select.append(opt);}
-  $('import-preview').hidden=false;importSummary();return;
+  $('import-preview').hidden=false;importSummary();status('故事資料已讀取，請選擇要匯入的世界。');return;
  }
+ if(file.size>MAX_LOCAL_JSON_BYTES)throw Error('本機 JSON 超過 256 MiB');
  const candidate=await validateLocalSave(JSON.parse(await file.text()));if(candidate.pending)throw Error('不能匯入未完成回合');
  if(!confirmDraftLoss()||!confirm('匯入本機 Beta JSON？會保留上一個本機故事作為還原副本。'))return;
  await lock(async()=>{await sync();await store.replaceFromImport({...candidate,revision:save.revision+1},save.revision);resetView();await sync();status('已匯入本機存檔。');});
- }catch(e){hideImport();status(String(e));}};
+ }catch(e){hideImport();status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 $('import-confirm').onclick=async()=>{if(busy||!archive||!confirmDraftLoss())return;const source=archive,key=$<HTMLSelectElement>('import-world').value;busy=true;render();$<HTMLButtonElement>('import-confirm').disabled=true;$<HTMLButtonElement>('import-cancel').disabled=true;try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');
  const prepared=await prepareNativeImport(source,key);
