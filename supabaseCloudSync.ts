@@ -1392,6 +1392,17 @@ export class SupabaseCloudSyncManager {
     }
     /** R36 candidate reads the exact confirmed-base payload and local draft
      * used by atomic admission. No remote write or local checkpoint install. */
+    async readConfirmedNativeWorldStatus(key:string){
+        if(import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE!=='1'||!this.session||!this.atomicDeltaMode)return null;
+        const uid=this.session.user.id,generation=this.sessionGeneration;
+        const revision=await readAtomicBaseline(uid);
+        if(!revision)return null;
+        const base=await readMergeBase(uid,revision);
+        this.assertCurrentSessionUser(uid,generation);
+        if(!base)return null;
+        const {nativeFromCloudCopy,inspectShadow}=await import('./worldRuntimeCloudBridgeLab.js');
+        return inspectShadow(nativeFromCloudCopy(base,key));
+    }
     async captureNativeWorldCandidate(key:string){
         if(import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE!=='1'||!this.atomicDeltaMode||this.recoveryOnly||!this.session||!this.client)throw Error('NATIVE_CANDIDATE_UNAVAILABLE');
         const uid=this.session.user.id,generation=this.sessionGeneration;

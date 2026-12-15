@@ -2,7 +2,7 @@ import {normalizeHongKongTraditional} from './traditionalChinese.js';
 import {normalizeReplyForComparison,normalizeReplySurfaceForComparison,commonPrefixLength,repliesAreTooSimilar,replyReusesOpeningOrNarrativeBeat,replyReusesCompletedClause,userExplicitlyRequestsContinuation,replyBreaksSpeakerOwnership,normalizeCcCantoneseLeaks,mergeReplySegments} from './chatReplyRules.js';
 import {readDirector,formatDirector,consumeDirectorNext,type DirectorPreferences} from './worldlineDirector.js';
 import {editWorldline2Request,getSystemTexts,readFullPromptSettings,resolveWorldline2Parts,composeWorldline2Parts,saveWorldline2Variable,type Worldline2PromptParts} from './worldline2Prompt.js';
-import {nativeWorldCandidateEnabled,prepareCandidateBrowserTurn} from './worldRuntimeNativeBrowserCandidate.js';
+import {NATIVE_WORLD_CANDIDATE,isNativePilotValidation,nativeWorldCandidateEnabled,prepareCandidateBrowserTurn} from './worldRuntimeNativeBrowserCandidate.js';
 import {buildShadowServerContext} from './worldRuntimeServerBridgeLab.js';
 import {NATIVE_WORLD_REVIEW_R41} from './worldRuntimeReviewR41.js';
 import type {Draft as NativeWorldCandidateDraft} from './worldRuntimeNativeBridgeLab.js';
@@ -1313,7 +1313,22 @@ const renderPersonaList = () => {
         femalePersonaList.appendChild(empty);
     }
     if (assistantTopicPanel) renderAssistantTopicPanel();
+    if(NATIVE_WORLD_CANDIDATE)void refreshNativeWorldBadge();
 };
+
+window.addEventListener('aigf-native-world-preference-changed',()=>{if(NATIVE_WORLD_CANDIDATE)void refreshNativeWorldBadge();});
+async function refreshNativeWorldBadge(){
+    const button=document.getElementById('worldline-director-button');if(!button)return;
+    const key=currentConversationKey,manager=supabaseCloudSyncManager;
+    let badge=document.getElementById('native-world-status-r49');
+    if(!badge){badge=document.createElement('span');badge.id='native-world-status-r49';badge.style.cssText='font-size:11px;align-self:center;max-width:180px;line-height:1.3;white-space:normal';button.after(badge);}
+    if(!key||!getActiveWorldline(key)){badge.hidden=true;return;}
+    badge.hidden=false;badge.textContent=nativeWorldCandidateEnabled(key)?'自主世界：核對基準…':'自主世界：關閉';
+    if(!nativeWorldCandidateEnabled(key)||!manager)return;
+    try{const s=await manager.readConfirmedNativeWorldStatus(key);if(key!==currentConversationKey||manager!==supabaseCloudSyncManager||!nativeWorldCandidateEnabled(key))return;
+        badge.textContent=!s?'自主世界：未確認雲端':s.status==='ready'?'自主世界：已確認 T'+s.tick+'h':s.status==='pending-user'?'自主世界：待完成 T'+s.tick+'h':'自主世界：基準 '+s.status+'（T'+(s.tick??'?')+'h）';
+    }catch{if(key===currentConversationKey)badge.textContent='自主世界：未確認';}
+}
 
 const schedulePersonaListRefreshAfterPaint = () => {
     const scheduledVersion = personaListRenderVersion;
@@ -7031,14 +7046,18 @@ const runConversationGeneration = async (
                 }
                 messages.push({ role: 'user', content: latestUserContent });
                 let nativeCandidateDraft:NativeWorldCandidateDraft|null=null;
-                if(activeWorld&&request.serverGeneration&&request.vpsTurn&&!request.vpsTurn.receipt&&!request.room&&!request.surpriseEvent&&nativeWorldCandidateEnabled(request.conversationKey)){
+                const candidateRequired=(!!activeWorld||isNativePilotValidation(request.conversationKey))&&nativeWorldCandidateEnabled(request.conversationKey);
+                if(candidateRequired&&!activeWorld)throw Error('自主世界尚未確認有效故事；本輪未交付舊版生成。');
+                if(candidateRequired&&(!request.serverGeneration||!request.vpsTurn||request.vpsTurn.receipt||request.room||request.surpriseEvent))throw Error('自主世界未能接駁伺服器；本輪未交付舊版生成。請檢查雲端或明確關閉自主世界。');
+                if(candidateRequired&&request.serverGeneration&&request.vpsTurn){
                     if(!supabaseCloudSyncManager||typeof latestUserContent!=='string'||latestUserContent!==latestUserMessage)throw Error('NATIVE_CANDIDATE_UNSUPPORTED_TURN');
                     const manager=supabaseCloudSyncManager;
                     const confirmed=await manager.captureNativeWorldCandidate(request.conversationKey);
                     const ensureCurrent=()=>{if(!isActiveChatRequest(request)||request.controller.signal.aborted||supabaseCloudSyncManager!==manager)throw Error('NATIVE_PREPARATION_CONTEXT_CHANGED');};
                     nativeCandidateDraft=await prepareCandidateBrowserTurn({...confirmed,parts:buildWorldlinePromptParts(request.conversationKey,latestUserMessage,request.director),jobId:request.serverGeneration.jobId,replyId:request.serverGeneration.replyId,model,signal:request.controller.signal,assertCurrent:ensureCurrent});
                     ensureCurrent();
-                    if(nativeCandidateDraft?.systemText)messages.splice(1,0,{role:'system',content:nativeCandidateDraft.systemText});
+                    if(!nativeCandidateDraft?.systemText)throw Error('自主世界未能建立本輪資料；請檢查世界基準及 Prompt 設定。未交付舊版生成。');
+                    messages.splice(1,0,{role:'system',content:nativeCandidateDraft.systemText});
                 }
                 if(activeWorld&&!request.vpsTurn?.receipt){const edited=await editWorldline2Request(request.conversationKey,messages,request.controller.signal);messages.splice(0,messages.length,...edited);}
                 const generationPhase = index === 0 && !isRepairAttempt
@@ -7106,10 +7125,11 @@ const runConversationGeneration = async (
                         if(request.serverGeneration){
                             if(!supabaseCloudSyncManager||request.room||request.surpriseEvent)throw Error('ATOMIC_GENERATION_UNSUPPORTED_TURN');
                             await checkWorldlineTurnContext(turn.identity);
-                            memoryManager.persistVpsChatTurnUser(request.conversationKey,turn.identity.userMessageId);
-                            applyChatRuntimeState('queueing','正在交付伺服器…');
                             const nativeFinalizer:ServerFinalizerContext={version:1,worldActive:!!activeWorld,...(request.director?.next?.id?{directorNextId:request.director.next.id}:{}),single:{personaKey:request.personaKey,personaName:request.persona.name,latestUserMessage,wardrobe:request.wardrobeState,wardrobeParticipants,establishedNpcNames:reviewContext.establishedNpcNames,addressedNpcNames:reviewContext.addressedNpcNames,recentCandidateReplies:recentAssistantReplies,recentReviewReplies:getRecentAssistantRepliesForPersona(request.conversationKey,false,8),requireAttributedNpcSpeech:false}};
                             const candidateContext=nativeCandidateDraft?await buildShadowServerContext(nativeCandidateDraft,plan,nativeFinalizer):null;
+                            if(candidateRequired&&!candidateContext)throw Error('自主世界資料已被修改或移除；本輪未送出。若要使用原版，請先關閉自主世界。');
+                            memoryManager.persistVpsChatTurnUser(request.conversationKey,turn.identity.userMessageId);
+                            applyChatRuntimeState('queueing','正在交付伺服器…');
                             await supabaseCloudSyncManager.admitServerGeneration({job_id:request.serverGeneration.jobId,reply_id:request.serverGeneration.replyId,conversation_key:request.conversationKey,user_message_id:turn.identity.userMessageId,plan,finalizer_context:candidateContext??nativeFinalizer});
                             throw new ServerGenerationAccepted();
                         }
@@ -7323,7 +7343,7 @@ const runConversationGeneration = async (
                         ...failure,
                     });
                 }
-                if (request.serverGeneration || request.vpsTurn || isAbortError(error)) {
+                if (nativeWorldCandidateEnabled(request.conversationKey) || request.serverGeneration || request.vpsTurn || isAbortError(error)) {
                     throw error;
                 }
                 lastError = error instanceof Error ? error : new Error(String(error));

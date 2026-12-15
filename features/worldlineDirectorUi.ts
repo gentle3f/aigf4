@@ -23,8 +23,8 @@ export function openWorldlineDirector(key:string,previewContext?:()=>Worldline2P
   const field=document.createElement('label');field.className='wl-field';
   const caption=document.createElement('span');caption.className='wl-field-label';caption.textContent='自主世界（隔離候選版）';
   const box=document.createElement('input');box.type='checkbox';box.checked=nativeWorldCandidateEnabled(key);
-  const note=document.createElement('p');note.className='wl-note';note.textContent='只限已有伺服器基準的測試世界。額外模型請求會先確認；關閉後不推進自主引擎。原有完整 Prompt 仍可編輯。';
-  box.onchange=()=>{setNativeWorldCandidate(key,box.checked);status.textContent=box.checked?'已啟用本機候選功能；仍需已確認的測試基準。':'已停用自主世界候選功能。';};
+  const note=document.createElement('p');note.className='wl-note';note.textContent='只限已有伺服器基準的測試世界。額外模型請求會先確認；啟用時若自主資料未能接駁，會停止送出而非使用舊版。可明確關閉後使用原版；完整 Prompt 仍可編輯。';
+  box.onchange=()=>{setNativeWorldCandidate(key,box.checked);window.dispatchEvent(new Event('aigf-native-world-preference-changed'));status.textContent=box.checked?'已啟用本機候選功能；仍需已確認的測試基準。':'已停用自主世界候選功能。';};
   field.append(caption,box,note);body.append(field);
  }
  const refreshers:(()=>void)[]=[];

@@ -10,12 +10,18 @@ import {readFullPromptSettings,type Worldline2PromptParts} from './worldline2Pro
 import type {Native,Draft} from './worldRuntimeNativeBridgeLab.js';
 export const NATIVE_WORLD_CANDIDATE=import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE==='1';
 const optKey=(key:string)=>'aigf-native-world-r36:'+key;
+// Only the synthetic validation conversation defaults to candidate mode.
+// Other stories keep their existing explicit opt-in setting.
+export const isNativePilotValidation=(key:string)=>key==='custom_r49_harbor_pilot';
+export function candidatePreference(key:string,value:string|null){
+ return value==='1'||(value!=='0'&&isNativePilotValidation(key));
+}
 export function nativeWorldCandidateEnabled(key:string,storage:Pick<Storage,'getItem'>=localStorage){
- return NATIVE_WORLD_CANDIDATE&&storage.getItem(optKey(key))==='1';
+ return NATIVE_WORLD_CANDIDATE&&candidatePreference(key,storage.getItem(optKey(key)));
 }
 export function setNativeWorldCandidate(key:string,enabled:boolean,storage:Pick<Storage,'setItem'|'removeItem'>=localStorage){
  if(!NATIVE_WORLD_CANDIDATE)throw Error('NATIVE_WORLD_CANDIDATE_BUILD_REQUIRED');
- if(enabled)storage.setItem(optKey(key),'1');else storage.removeItem(optKey(key));
+ if(enabled)storage.setItem(optKey(key),'1');else if(isNativePilotValidation(key))storage.setItem(optKey(key),'0');else storage.removeItem(optKey(key));
 }
 export async function prepareCandidateBrowserTurn(input:{native:Native;accountScope:string;parts:Worldline2PromptParts;jobId:string;replyId:string;model:string;signal:AbortSignal;assertCurrent:()=>void}):Promise<Draft|null>{
  const {native:n,parts,signal}=input;
