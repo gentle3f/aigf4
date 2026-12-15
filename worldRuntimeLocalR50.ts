@@ -16,7 +16,7 @@ import {readDirector,formatDirector} from './worldlineDirector.js';
 export const LOCAL_KEY='local-r50-harbor';
 export const LOCAL_FIXED='你是互動小說旁白。以自然繁體中文創作有畫面、有節奏的長篇網文，人物應有自己的志向、反應、生活與技藝。保持既有身份、能力、財產與因果。玩家自由選擇行動及節奏，不能代玩家作重大決定。不要把所有事情硬連到主線或反派，不要每次用懸念收尾。';
 export const LOCAL_MODEL='glm-5-3-flash-uncensored';
-export type LocalSave={schema:50;revision:number;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
+export type LocalSave={schema:50;revision:number;mediaId?:string;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
 type Result={raw:string;usd:number;diem:number};
 type Generate=(req:PilotRequest)=>Promise<Result>;
 export async function createLocalHarbor():Promise<LocalSave>{

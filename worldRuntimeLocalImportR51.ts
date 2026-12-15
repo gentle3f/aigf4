@@ -21,7 +21,7 @@ type ZipEntry={offset:number;compressed:number;expanded:number;method:number;crc
 /** Read the end record, central directory in small pages, and stream the
  * selected entry. Never materialize the complete ZIP or any media entry.
  * Standard ZIP and single-volume ZIP64 are accepted. */
-export async function readNativeArchive(source:Blob|ArrayBuffer){
+export async function openNativeArchive(source:Blob|ArrayBuffer){
  const blob=source instanceof Blob?source:new Blob([source]);
  const total=blob.size;
  if(!Number.isSafeInteger(total)||total<22)fail('ZIP 大小不支援');
@@ -48,15 +48,16 @@ export async function readNativeArchive(source:Blob|ArrayBuffer){
   return new DataView(cached.buffer,cached.byteOffset+at-cacheAt,len);
  };
  const nameOf=(d:DataView,at:number,len:number)=>new TextDecoder().decode(new Uint8Array(d.buffer,d.byteOffset+at,len));
- let pos=start,entry:ZipEntry|undefined;
+ let pos=start;const entries=new Map<string,ZipEntry>();
  for(let i=0;i<count;i++){
   const h=await directory(pos,46);
   if(h.getUint32(0,true)!==0x02014b50)fail('ZIP 目錄損壞');
   const nameLen=h.getUint16(28,true),extraLen=h.getUint16(30,true),commentLen=h.getUint16(32,true),len=46+nameLen+extraLen+commentLen;
   if(!fits(pos,len,directoryEnd))fail('ZIP 目錄越界');
   const d=await directory(pos,46+nameLen+extraLen);
-  if(nameOf(d,46,nameLen)==='all_data.json'){
-   if(entry)fail('ZIP 對話檔不唯一');
+  const name=nameOf(d,46,nameLen);
+  if(name==='all_data.json'||/^(photos|attachments)\//.test(name)&&!name.endsWith('/')){
+   if(entries.has(name))fail('ZIP 檔案名稱不唯一');
    let expanded=d.getUint32(24,true),compressed=d.getUint32(20,true),offset=d.getUint32(42,true),disk=d.getUint16(34,true);
    if(expanded===U32||compressed===U32||offset===U32||disk===U16){
     let k=46+nameLen,found=false;
@@ -67,29 +68,31 @@ export async function readNativeArchive(source:Blob|ArrayBuffer){
     }if(!found)fail('ZIP64 缺少檔案位置');
    }
    if(disk)fail('不支援分卷 ZIP');
-   entry={offset,compressed,expanded,method:d.getUint16(10,true),crc:d.getUint32(16,true),flags:d.getUint16(8,true)};
+   entries.set(name,{offset,compressed,expanded,method:d.getUint16(10,true),crc:d.getUint32(16,true),flags:d.getUint16(8,true)});
   }
   pos+=len;
  }
- if(pos!==directoryEnd||!entry)fail('找不到 all_data.json');
- const x=entry!;
- if(x.flags&1||![0,8].includes(x.method)||!fits(x.offset,30,start))fail('ZIP 對話檔不支援');
- if(x.expanded>MAX_LOCAL_JSON_BYTES||x.compressed>MAX_LOCAL_JSON_BYTES+1024*1024)fail('故事 JSON 超過 256 MiB；請先精簡文字存檔（ZIP 總大小不限）');
+ if(pos!==directoryEnd||!entries.has('all_data.json'))fail('找不到 all_data.json');
+ const readEntry=async(name:string,max:number,mime='application/octet-stream')=>{
+ const x=entries.get(name);if(!x)throw Error('ZIP 找不到檔案');
+ if(x.flags&1||![0,8].includes(x.method)||!fits(x.offset,30,start))fail('ZIP 檔案不支援');
+ if(x.expanded>max||x.compressed>max+1024*1024)fail('ZIP 內檔案超出讀取上限');
  const local=await read(x.offset,30),nameLen=local.getUint16(26,true),extraLen=local.getUint16(28,true);
  if(local.getUint32(0,true)!==0x04034b50||local.getUint16(8,true)!==x.method||local.getUint16(6,true)&1)fail('ZIP 標頭不一致');
  const from=x.offset+30+nameLen+extraLen;
- if(!fits(from,x.compressed,start)||nameOf(await read(x.offset+30,nameLen),0,nameLen)!=='all_data.json')fail('ZIP 對話檔位置不一致');
- if(x.method===0&&x.compressed!==x.expanded)fail('ZIP 對話檔大小不一致');
+ if(!fits(from,x.compressed,start)||nameOf(await read(x.offset+30,nameLen),0,nameLen)!==name)fail('ZIP 檔案位置不一致');
+ if(x.method===0&&x.compressed!==x.expanded)fail('ZIP 檔案大小不一致');
  const stream=blob.slice(from,from+x.compressed).stream(),reader=(x.method===0?stream:stream.pipeThrough(new DecompressionStream('deflate-raw'))).getReader();
- const decoder=new TextDecoder('utf-8',{fatal:true}),parts:string[]=[];
- let length=0,crc=0xffffffff;
- try{
-  for(;;){const r=await reader.read();if(r.done)break;length+=r.value.length;if(length>x.expanded||length>MAX_LOCAL_JSON_BYTES)fail('ZIP 解壓大小超限');crc=crcUpdate(crc,r.value);parts.push(decoder.decode(r.value,{stream:true}));}
-  parts.push(decoder.decode());
- }finally{await reader.cancel().catch(()=>{});}
- if(length!==x.expanded||((crc^0xffffffff)>>>0)!==x.crc)fail('ZIP 對話檔完整性檢查失敗');
- return JSON.parse(parts.join(''));
+ const parts:Uint8Array<ArrayBuffer>[]=[];let length=0,crc=0xffffffff;
+ try{for(;;){const r=await reader.read();if(r.done)break;length+=r.value.length;if(length>x.expanded||length>max)fail('ZIP 解壓大小超限');crc=crcUpdate(crc,r.value);parts.push(Uint8Array.from(r.value));}}finally{await reader.cancel().catch(()=>{});}
+ if(length!==x.expanded||((crc^0xffffffff)>>>0)!==x.crc)fail('ZIP 檔案完整性檢查失敗');
+ return new Blob(parts,{type:mime});
+ };
+ const jsonBlob=await readEntry('all_data.json',MAX_LOCAL_JSON_BYTES);
+ const raw=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await jsonBlob.arrayBuffer()));
+ return {raw,entries,readEntry};
 }
+export async function readNativeArchive(source:Blob|ArrayBuffer){return (await openNativeArchive(source)).raw;}
 export function listNativeImports(raw:unknown){
  if(!object(raw)||raw.backupFormatVersion!==4||!object(raw.chatHistories)||!object(raw.appSettings))fail('只支援 Worldline 第4版備份格式');
  const a=raw as Record<string,any>,registry=parseWorldlineRegistry(a.appSettings[WORLDLINE_SETTING_KEY]);

@@ -2,12 +2,19 @@ import {createLocalHarbor,validateLocalSave,startLocalTurn,completeLocalTurn,aba
 import {openLocalR50Store} from './worldRuntimeLocalStoreR50.js';
 import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
 import type {PilotRequest} from './generationQueuePilot.js';
-import {readNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
+import {openNativeArchive,listNativeImports,prepareNativeImport,initializeLocalImport,MAX_LOCAL_JSON_BYTES} from './worldRuntimeLocalImportR51.js';
 import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
+import {createLocalPortableZip,isPortableLocalArchive,restoreLocalPortableZip} from './worldRuntimeLocalPortableR55.js';
+import {extractLocalMedia,mediaKey,type LocalMedia} from './worldRuntimeLocalMediaR55.js';
 import {readDirector,saveDirector,type DirectorPreferences} from './worldlineDirector.js';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const status=(v:string)=>{$('status').textContent=v;$('director-status').textContent=v;};
 let store:Awaited<ReturnType<typeof openLocalR50Store>>,save:LocalSave,busy=false,archive:unknown,showAll=false;
+let archiveReader:Awaited<ReturnType<typeof openNativeArchive>>|undefined,loadedMediaId:string|undefined;
+let mediaLinks=new Map<string,{asset:LocalMedia;url:string}>();
+function clearMedia(){for(const v of mediaLinks.values())URL.revokeObjectURL(v.url);mediaLinks.clear();}
+async function loadMedia(id:string|undefined){if(id===loadedMediaId)return;const media=await store.readMedia(id);clearMedia();for(const asset of media)mediaLinks.set(mediaKey(asset.kind,asset.id),{asset,url:URL.createObjectURL(asset.blob)});loadedMediaId=id;renderedHistory=undefined;}
+function appendMedia(a:HTMLElement,raw:unknown){const c=raw as {imageAssetId?:string;imageUrl?:string;videoUrl?:string;attachments?:{assetId:string;name?:string}[]};const add=(kind:LocalMedia['kind'],id:string,name:string)=>{const v=mediaLinks.get(mediaKey(kind,id));if(!v){const label=document.createElement('small');label.className='missing-media';label.textContent='未有本機檔案：'+name;a.append(label);return;}if(v.asset.blob.type.startsWith('image/')){const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.alt=name;img.src=v.url;img.className='story-image';a.append(img);}const link=document.createElement('a');link.href=v.url;link.download=v.asset.name.replace(/[\\/\u0000-\u001f]/g,'_');link.className='story-attachment';link.textContent='下載 '+name;a.append(link);};if(c.imageAssetId)add('photo',c.imageAssetId,'故事圖片');else if(c.imageUrl){const label=document.createElement('small');label.className='missing-media';label.textContent='舊圖片網址未有本機檔案';a.append(label);}if(Array.isArray(c.attachments))for(const item of c.attachments)if(item&&typeof item.assetId==='string')add('attachment',item.assetId,typeof item.name==='string'?item.name:'附件');if(c.videoUrl){const label=document.createElement('small');label.className='missing-media';label.textContent='影片網址未有本機檔案';a.append(label);}}
 let renderedHistory:LocalSave['native']['history']|undefined,renderedPending='',renderedAll=false,renderedKey='',fixedBaseline:string|undefined,fixedKey='';
 const noteScopes=['standing','next'] as const;
 type NoteScope=typeof noteScopes[number];
@@ -34,7 +41,7 @@ function render(){
   const keepScroll=renderedKey===key&&renderedAll!==showAll,oldHeight=story.scrollHeight,oldTop=story.scrollTop;
   story.replaceChildren();
   if(!showAll&&history.length>100){const more=document.createElement('button');more.textContent='顯示全部 '+history.length+' 條訊息';more.className='secondary';more.onclick=()=>{showAll=true;render();};story.append(more);}
-  for(const m of (showAll?history:history.slice(-100))){const a=document.createElement('article');a.className=m.role==='user'?'user':'';a.dataset.messageId=m.id;const label=document.createElement('strong');label.textContent=m.role==='user'?'你':m.role==='model'?'旁白':m.role==='god-mode'?'導演':'系統';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));story.append(a);}
+  for(const m of (showAll?history:history.slice(-100))){const a=document.createElement('article');a.className=m.role==='user'?'user':'';a.dataset.messageId=m.id;const label=document.createElement('strong');label.textContent=m.role==='user'?'你':m.role==='model'?'旁白':m.role==='god-mode'?'導演':'系統';a.append(label,document.createTextNode(String((m.content as {text?:string}).text??'')));appendMedia(a,m.content);story.append(a);}
   if(save.pending){const a=document.createElement('article');a.className='user pending';a.id='pending-message';const label=document.createElement('strong');label.textContent=busy?'你・生成中':'你・尚未完成';a.append(label,document.createTextNode(save.pending.player));story.append(a);}
   renderedHistory=history;renderedPending=pending;renderedAll=showAll;renderedKey=key;
   if(keepScroll)story.scrollTop=oldTop+story.scrollHeight-oldHeight;else scrollLatest();
@@ -56,7 +63,7 @@ function render(){
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
 function resetView(){showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
 const confirmDraftLoss=()=>!(draftDirty()||noteScopes.some(noteDirty))||confirm('旁白設定尚未儲存，是否放棄修改？');
-async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
+async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store();const old=await store.read();
  if(!old){try{await store.install(await createLocalHarbor(),null);}catch(e){if(!await store.read())throw e;}}
@@ -99,35 +106,37 @@ $('search-button').onclick=()=>{
  for(const m of matches.slice(-50).reverse()){const button=document.createElement('button');button.className='secondary search-result';const text=String((m.content as {text?:string}).text??''),at=text.toLocaleLowerCase().indexOf(q);button.textContent=(m.role==='user'?'你：':'旁白：')+text.slice(Math.max(0,at-30),at+100);button.onclick=()=>{showAll=true;render();const target=Array.from($('story').querySelectorAll<HTMLElement>('article[data-message-id]')).find(a=>a.dataset.messageId===m.id);if(target){target.scrollIntoView({block:'center'});target.classList.add('search-hit');setTimeout(()=>target.classList.remove('search-hit'),1800);}};out.append(button);}
 };
 $<HTMLInputElement>('search-history').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click();}};
-$('export').onclick=async()=>{try{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const u=URL.createObjectURL(new Blob([JSON.stringify(save,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='worldline-local-r50-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(e){status(String(e));}};
+$('export').onclick=async()=>{if(busy)return;busy=true;render();try{await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const media=await store.readMedia(save.mediaId);const zip=await createLocalPortableZip(save,media,(done,total)=>status('正在打包本機備份 '+done+'/'+total));const u=URL.createObjectURL(zip);const a=document.createElement('a');a.href=u;a.download='worldline-local-'+Date.now()+'.zip';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);status('已建立完整本機 ZIP 備份（'+media.length+' 個媒體檔案）。');});}catch(e){status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 $('import').onclick=()=>$<HTMLInputElement>('file').click();
 
-const hideImport=()=>{archive=undefined;$('import-preview').hidden=true;};
+const hideImport=()=>{archive=undefined;archiveReader=undefined;$('import-preview').hidden=true;};
 $('import-cancel').onclick=hideImport;
 function importSummary(){
  const key=$<HTMLSelectElement>('import-world').value,entry=listNativeImports(archive).find(x=>x.key===key);
- $('import-summary').textContent=entry?entry.title+'｜'+entry.count+' 條原有訊息。只複製所選故事；圖片、附件檔案不會載入。建立 NPC 未來計劃需一次模型請求（只傳送相關世界設定及近期文字）。原始 ZIP 和正式存檔不會改動。':'請選擇有效世界';
+ $('import-summary').textContent=entry?entry.title+'｜'+entry.count+' 條原有訊息。只複製所選故事；會讀取所選故事引用的 ZIP 內圖片及附件。建立 NPC 未來計劃需一次模型請求（只傳送相關世界設定及近期文字）。原始 ZIP 和正式存檔不會改動。':'請選擇有效世界';
 }
 $('import-world').onchange=importSummary;
 $<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy)return;hideImport();busy=true;render();try{
  if(file.name.toLowerCase().endsWith('.zip')){
   status('正在分段讀取 ZIP 內的故事資料（'+(file.size/1048576).toFixed(1)+' MiB）…');
-  archive=await readNativeArchive(file);const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
+  archiveReader=await openNativeArchive(file);archive=archiveReader.raw;
+  if(isPortableLocalArchive(archive)){const reader=archiveReader;if(!confirmDraftLoss()||!confirm('還原完整本機 ZIP？包括自主世界進度、圖片及附件，不會重新生成或收費。')){hideImport();return;}await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const restored=await restoreLocalPortableZip(reader,(done,total)=>status('還原媒體 '+done+'/'+total));const id=restored.media.length?crypto.randomUUID():undefined;await store.replaceFromImport({...restored.save,revision:save.revision+1,...(id?{mediaId:id}:{})},save.revision,id?restored.media:undefined);resetView();hideImport();status('完整本機備份已還原，無模型請求。');});return;}
+  const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
   const select=$<HTMLSelectElement>('import-world');select.replaceChildren();for(const row of rows){const opt=document.createElement('option');opt.value=row.key;opt.textContent=row.title+'（'+row.count+' 條訊息）'+(row.paused?'・暫停':'');select.append(opt);}
   $('import-preview').hidden=false;importSummary();status('故事資料已讀取，請選擇要匯入的世界。');return;
  }
  if(file.size>MAX_LOCAL_JSON_BYTES)throw Error('本機 JSON 超過 256 MiB');
- const candidate=await validateLocalSave(JSON.parse(await file.text()));if(candidate.pending)throw Error('不能匯入未完成回合');
+ const candidate=await validateLocalSave(JSON.parse(await file.text()));delete candidate.mediaId;if(candidate.pending)throw Error('不能匯入未完成回合');
  if(!confirmDraftLoss()||!confirm('匯入本機 Beta JSON？會保留上一個本機故事作為還原副本。'))return;
  await lock(async()=>{await sync();await store.replaceFromImport({...candidate,revision:save.revision+1},save.revision);resetView();await sync();status('已匯入本機存檔。');});
  }catch(e){hideImport();status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
-$('import-confirm').onclick=async()=>{if(busy||!archive||!confirmDraftLoss())return;const source=archive,key=$<HTMLSelectElement>('import-world').value;busy=true;render();$<HTMLButtonElement>('import-confirm').disabled=true;$<HTMLButtonElement>('import-cancel').disabled=true;try{
+$('import-confirm').onclick=async()=>{if(busy||!archive||!archiveReader||!confirmDraftLoss())return;const source=archive,reader=archiveReader,key=$<HTMLSelectElement>('import-world').value;busy=true;render();$<HTMLButtonElement>('import-confirm').disabled=true;$<HTMLButtonElement>('import-cancel').disabled=true;try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');
  const prepared=await prepareNativeImport(source,key);
- if(!confirm('匯入「'+prepared.title+'」的 '+prepared.count+' 條訊息？將進行一次收費模型請求，建立 '+prepared.roster.length+' 位既有 NPC 的未來計劃。圖片及附件只保留原有訊息資料，不載入檔案。'))return;
- const expected=save.revision;status('正在建立所選世界的 NPC 未來計劃…');
+ if(!confirm('匯入「'+prepared.title+'」的 '+prepared.count+' 條訊息？將進行一次收費模型請求，建立 '+prepared.roster.length+' 位既有 NPC 的未來計劃。圖片及附件會從 ZIP 本機讀取。'))return;
+ const expected=save.revision;status('正在讀取所選世界圖片及附件…');const extracted=await extractLocalMedia(reader,prepared.native,(done,total)=>status('讀取圖片及附件 '+done+'/'+total));if(extracted.missing.length&&!confirm('有 '+extracted.missing.length+' 個引用檔案未在 ZIP 找到，仍然匯入故事？'))return;status('正在建立所選世界的 NPC 未來計劃…');
  const result=await direct(prepared.req);const initialized=await initializeLocalImport(prepared,result.raw,result);
- await store.replaceFromImport({...initialized.save,revision:expected+1},expected);resetView();hideImport();status('匯入成功，保留原有 '+prepared.count+' 條訊息及世界設定。自主引擎由接駁時刻 T0 開始。');
+ const mediaId=extracted.media.length?crypto.randomUUID():undefined;await store.replaceFromImport({...initialized.save,revision:expected+1,...(mediaId?{mediaId}:{})},expected,mediaId?extracted.media:undefined);resetView();hideImport();status('匯入成功，保留原有 '+prepared.count+' 條訊息及世界設定；已載入 '+extracted.media.length+' 個圖片及附件，缺少 '+extracted.missing.length+' 個。自主引擎由接駁時刻 T0 開始。');
  });
  }catch(e){status(String(e)+'。原有本機故事未被取代；模型請求可能已收費，不會自動重試。');}finally{busy=false;$<HTMLButtonElement>('import-confirm').disabled=false;$<HTMLButtonElement>('import-cancel').disabled=false;await sync().catch(e=>status(String(e)));}};
 $('previous').onclick=async()=>{if(busy||!confirmDraftLoss()||!confirm('交換現時本機故事與上次匯入前副本？'))return;try{await lock(async()=>{await sync();const prior=await store.previous();if(!prior||prior.save.pending)throw Error('沒有有效副本');await validateLocalSave(prior.save);await store.replaceFromImport({...prior.save,revision:save.revision+1},save.revision);resetView();await sync();status('已還原上一個本機故事。');});}catch(e){status(String(e));}};
