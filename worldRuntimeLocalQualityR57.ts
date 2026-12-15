@@ -27,3 +27,21 @@ export function localProseRepetition(reply:string,recent:readonly string[],playe
  }
  return false;
 }
+
+/** Detect substantially reused narrative passages over a bounded history.
+ * High 8-character shingle overlap within paragraphs; ordinary dialogue
+ * quotation and short repeated motifs are excluded. Not semantic scoring. */
+export function localLongPassageRepetition(reply:string,history:readonly string[],player:string){
+ if(deliberateReplay(player))return false;
+ const clean=(s:string)=>normalizeReplySurfaceForComparison(s.replace(/「[^」]*」|『[^』]*』|“[^”]*”/gu,' '));
+ const paragraphs=reply.slice(0,40000).split(/\n\s*\n/).map(clean).filter(p=>p.length>=50);
+ const grams=(s:string)=>{const out=new Set<string>();for(let i=0;i+8<=s.length;i++)out.add(s.slice(i,i+8));return out;};
+ const blocks=paragraphs.map(p=>({length:p.length,grams:grams(p)})),total=clean(reply).length;
+ return history.slice(-32).some(old=>{
+  const previous=grams(clean(old.slice(0,40000)));let hits=0,coverage=0;
+  for(const b of blocks){let count=0;for(const g of b.grams)if(previous.has(g))count++;
+   if(count>=35&&count/b.grams.size>=.60){hits+=count;coverage+=b.length;}
+  }
+  return hits>=75&&coverage>=total*.25;
+ });
+}

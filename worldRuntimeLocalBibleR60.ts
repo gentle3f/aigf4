@@ -5,8 +5,8 @@ import {getWorldline,WORLDLINE_SETTING_KEY} from './worldline.js';
 import {projectWorld,WORLD_LEDGER_KEY} from './worldLedger.js';
 import {localSources} from './worldRuntimeLocalMemoryR57.js';
 import type {PilotRequest} from './generationQueuePilot.js';
-export const WORLD_FIELDS=['歷史','地理','政治與勢力','經濟與生計','文化與習俗','知識與世界規則','未公開背景'] as const;
-export const CHARACTER_FIELDS=['過去與成長','性格與說話方式','價值觀','長期夢想','恐懼與弱點','興趣與日常','人際網絡','私人秘密','內在矛盾'] as const;
+export const WORLD_FIELDS=['共同常識（當地普遍知悉）','歷史','地理','政治與勢力','經濟與生計','文化與習俗','知識與世界規則','未公開背景'] as const;
+export const CHARACTER_FIELDS=['性別及稱謂','外貌與身體特徵','固定身份及能力','本人已知資訊','過去與成長','性格與說話方式','價值觀','長期夢想','恐懼與弱點','興趣與日常','人際網絡','私人秘密','內在矛盾'] as const;
 export type BibleFields=Record<string,string>;
 export type Relation={a:string;b:string;history:string;perspectiveA:string;perspectiveB:string;knowsA:boolean;knowsB:boolean;public:boolean};
 export type LocalBible={version:1;key:string;world:BibleFields;characters:Record<string,BibleFields>;relations?:Relation[]};
@@ -119,3 +119,20 @@ export function prepareBibleDraft(n:Native,v:LocalBible|undefined,id:string,mode
  return req;
 }
 export function parseBibleDraft(raw:string,id:string,prior:BibleFields){if(raw.length>24000)throw Error('設定草稿過大');const t=raw.trim(),f=t.match(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i);return {...parseBibleFields(JSON.parse(f?f[1]:t),id?'character':'world'),...prior};}
+
+/** Scene-local author notes. Put motivation and voice before biography;
+ * keep full profiles available to independent actor decisions. */
+export function compileSceneBible(n:Native,v:LocalBible|undefined,player:string,scene:string,actors:readonly string[],rest:boolean,budget=2500){
+ if(!v)return '';
+ const b=validateLocalBible(v,n),roster=bibleRoster(n),q=norm(player+' '+scene),recent=norm(n.history.slice(-2).map(m=>String((m.content as {text?:string})?.text??'')).join(' ')),active=new Set(actors);
+ const relevant=roster.map(a=>({a,score:(q.includes(norm(a.name))?100:0)+(active.has(a.name)?60:0)+(!rest&&recent.includes(norm(a.name))?15:0)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3);
+ const lines=['【本輪人物與背景參考】設定是創作條件，不是本輪事件；以故事與場景工作單為準。保留角色知情界線，不主動揭露秘密或強加新情節。'];
+ const append=(line:string)=>{if(lines.join('\n').length+line.length+1<=budget)lines.push(line);};
+ const worldOrder=['知識與世界規則','文化與習俗','經濟與生計','地理','政治與勢力','歷史','未公開背景'];
+ for(const k of worldOrder){const val=b.world[k];if(!val)continue;if(k==='未公開背景'&&!q.includes('秘密')&&!q.includes('歷史'))continue;if(lines.join('\n').length>=850)break;append(k+'：'+val.slice(0,320));}
+ const characterOrder=['性格與說話方式','長期夢想','價值觀','內在矛盾','興趣與日常','恐懼與弱點','過去與成長','人際網絡'];
+ for(const {a} of relevant){const notes=b.characters[a.id]??{},selected=characterOrder.filter(k=>notes[k]).slice(0,4).map(k=>k+'：'+notes[k].slice(0,180));if(selected.length)append(a.name+'｜'+selected.join('；'));}
+ const ids=new Set(relevant.map(x=>x.a.id)),names=new Map(roster.map(a=>[a.id,a.name]));
+ for(const e of b.relations??[]){if(!ids.has(e.a)||!ids.has(e.b))continue;append('關係（背景而非本輪事件）：'+names.get(e.a)+'／'+names.get(e.b)+'；'+(e.public?e.history.slice(0,160)+'；':'')+(e.knowsA?names.get(e.a)+'看法：'+e.perspectiveA.slice(0,120)+'；':'')+(e.knowsB?names.get(e.b)+'看法：'+e.perspectiveB.slice(0,120):'')+'。不等於其他人知道。');}
+ return lines.length>1?lines.join('\n'):'';
+}

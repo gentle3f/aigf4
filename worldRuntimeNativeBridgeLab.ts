@@ -1,3 +1,6 @@
+import {dialogueEngineContext} from './worldRuntimeLocalKnowledgeR67.js';
+import {splitNpcContext} from './worldRuntimeLocalSplitR64.js';
+import {localSceneContext} from './worldRuntimeLocalSceneR63.js';
 /** R31 native-world shadow bridge. Pure, no live storage, provider or writes.
  * Existing Worldline remains canonical; only reviewed future NPC state is
  * initialized. Native finalization is reused, not replaced. */
@@ -90,7 +93,7 @@ export async function initializeNativeShadow(n:Native,raw:string,worldId:string,
 }
 import {localNovelContext} from './worldRuntimeLocalProseR50.js';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean;localProse?:boolean}):Promise<Draft|null>{
+export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean;localProse?:boolean;localScene?:boolean;localSplit?:boolean;localDialogue?:string}):Promise<Draft|null>{
  if(!opts.enabled)return null;
  const w=active(n),settings=readFullPromptSettings(readStore(n.payload),n.key);
  // A current-turn complete variable override takes precedence; do not
@@ -118,7 +121,7 @@ export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated
  const worldDigest=await digestWorldlineContext(w,projectWorld(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources(n),w.canonArchived),{director,fixedPrompt:settings.fixedPrompt,variableOverride:settings.variableOverride});
  // The local novel path keeps the same causal projection but lets the
  // narrator write full prose instead of the R43 tagged rest renderer.
- const context=proposal&&opts.localProse?localNovelContext(proposal.context):proposal?.context;
+ const context=proposal&&opts.localProse?(opts.localDialogue?dialogueEngineContext(proposal.s,prepared,opts.localDialogue):opts.localSplit?splitNpcContext(proposal.s,prepared,textOf(user)):opts.localScene?localSceneContext(proposal.s,prepared,textOf(user),proposal.context):localNovelContext(proposal.context)):proposal?.context;
  const appended=proposal?{...parts,variable:parts.variable+'\n\n'+context}:appendWorldEvents(parts,prepared,true);
  // Always show explicit time, even when there are no new events.
  const result={...appended,variable:appended.variable+'\n\n【自主世界試驗】自接駁基準起累計虛構時間 '+prepared.next.loop.lab.tick+' 小時；本輪推進 '+opts.elapsed+' 小時。此數值不改寫既有故事時間。'};

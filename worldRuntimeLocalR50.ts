@@ -1,3 +1,6 @@
+import {disclosureContext} from './worldRuntimeLocalDisclosuresR68.js';
+import {dialogueActor,actorConversation,dialogueSystem} from './worldRuntimeLocalKnowledgeR67.js';
+import {stableAnchors,compileAnchors,identityIssue} from './worldRuntimeLocalIdentityR66.js';
 /** Browser-local native Worldline engine. No cloud, VPS, server job or
  * external storage; injected direct model transport. Atomic persistence
  * is the caller's responsibility. */
@@ -7,20 +10,23 @@ import {readNativeShadow,storeShadowOnCopy} from './worldRuntimeServerBridgeLab.
 import {inspectShadow} from './worldRuntimeCloudBridgeLab.js';
 import {nativeTranscript,nextNativeProposal,appendProposal,previewNativeDynamic,type DynamicTranscript} from './worldRuntimeNativeDynamicLab.js';
 import {resolveAction} from './worldRuntimeDynamicLab.js';
-import {normalizeLocalProse,localProseRepetition} from './worldRuntimeLocalQualityR57.js';
+import {normalizeLocalProse,localProseRepetition,localLongPassageRepetition} from './worldRuntimeLocalQualityR57.js';
 import {extractWardrobeEnvelope} from './wardrobe.js';
 import type {PilotRequest} from './generationQueuePilot.js';
 import {WORLD_LEDGER_KEY,compileWorldLedger} from './worldLedger.js';
 import {compilePlayerPace} from './worldPacingLab.js';
 import {readDirector,formatDirector} from './worldlineDirector.js';
 import {prepareLocalMemory,applyLocalMemory,localSources} from './worldRuntimeLocalMemoryR57.js';
-import {validateLocalBible,compileLocalBible,actorBible,type LocalBible} from './worldRuntimeLocalBibleR60.js';
+import {validateLocalBible,compileLocalBible,compileSceneBible,actorBible,type LocalBible} from './worldRuntimeLocalBibleR60.js';
+import {selectCutaway,restFrameRequest,inferRestView,validateRestFrame,npcFrameIssue,fallbackRestFrame,withRestDuration} from './worldRuntimeLocalSplitR64.js';
+import {sceneDelta,restOnly} from './worldRuntimeLocalSceneR63.js';
 import {validateRestCycle} from './worldRuntimeLocalRestR59.js';
 import {resolveLocalGeneration,type LocalGenerationSettings} from './worldRuntimeLocalGenerationR56.js';
 export const LOCAL_KEY='local-r50-harbor';
 export const LOCAL_FIXED='你是互動小說旁白。以自然繁體中文創作有畫面、有節奏的長篇網文，人物應有自己的志向、反應、生活與技藝。保持既有身份、能力、財產與因果。玩家自由選擇行動及節奏，不能代玩家作重大決定。不要把所有事情硬連到主線或反派，不要每次用懸念收尾。';
 export const LOCAL_MODEL=resolveLocalGeneration().model;
-export type LocalSave={schema:50;revision:number;mediaId?:string;bible?:LocalBible;generation?:LocalGenerationSettings;archivePrimary?:string;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
+export type LocalNarrativeMode='stable'|'experimental';
+export type LocalSave={schema:50;narrativeMode?:LocalNarrativeMode;revision:number;mediaId?:string;bible?:LocalBible;generation?:LocalGenerationSettings;archivePrimary?:string;native:Native;fixed:string;pending:null|{id:string;player:string;startedAt:number};spentUSD:number;spentDiem:number;unknownCharges:number};
 type Result={raw:string;usd:number;diem:number};
 type Generate=(req:PilotRequest)=>Promise<Result>;
 export async function createLocalHarbor():Promise<LocalSave>{
@@ -36,6 +42,7 @@ export async function createLocalHarbor():Promise<LocalSave>{
 }
 export async function validateLocalSave(s:LocalSave){
  if(s?.schema!==50||!Number.isSafeInteger(s.revision)||s.revision<0||typeof s.fixed!=='string'||s.fixed.length>16000||!Array.isArray(s.native?.history)||![s.spentUSD,s.spentDiem,s.unknownCharges].every(x=>Number.isFinite(x)&&x>=0))throw Error('LOCAL_SAVE_INVALID');
+ if(s.narrativeMode!==undefined&&s.narrativeMode!=='stable'&&s.narrativeMode!=='experimental')throw Error('LOCAL_NARRATIVE_MODE_INVALID');
  resolveLocalGeneration(s.generation,undefined,s.archivePrimary);
  const state=await inspectShadow(s.native);
  if(state.status!=='ready')throw Error('LOCAL_SAVE_'+state.status.toUpperCase());
@@ -47,7 +54,7 @@ export const startLocalTurn=(s:LocalSave,player:string):LocalSave=>{
  if(s.pending||!player.trim()||player.length>6000)throw Error('LOCAL_TURN_INVALID');
  return {...s,revision:s.revision+1,pending:{id:crypto.randomUUID(),player:player.trim(),startedAt:Date.now()}};
 };
-export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string):Promise<LocalSave>{
+export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string,sceneMode:'legacy'|'focused'|'split'=s.narrativeMode==='experimental'?'split':'legacy'):Promise<LocalSave>{
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
  const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
  let n=s.native;const shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
@@ -57,6 +64,7 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
  // Optional bounded extraction, included in the same final atomic commit.
  if(shadow.accepted.length>0&&shadow.accepted.length%4===0){const memory=prepareLocalMemory(n,generation.model,'automatic');if(memory&&await approve('memory')){const r=await call(memory.req);n=applyLocalMemory(n,memory,r.raw).native;}}
  const input:Native={...n,history:[...n.history,{id:p.id,role:'user',createdAt:p.startedAt,content:{text:p.player}}]};
+ const anchors=sceneMode==='split'?stableAnchors(input,s.bible):[];
  const config={reasoning_effort:'none' as const,venice_parameters:{include_venice_system_prompt:false,disable_thinking:true,strip_thinking_response:true,enable_web_search:'off' as const,enable_web_scraping:false,enable_web_citations:false}};
  for(let i=0;;i++){
   const proposal=nextNativeProposal(shadow.snapshot,transcript,n.history);
@@ -64,28 +72,58 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
   if(i>=2)throw Error('LOCAL_PROPOSAL_LIMIT');
   if(!await approve(proposal.phase))throw Error('LOCAL_PROPOSAL_CANCELLED');
   let messages=proposal.messages;
-  if(proposal.phase==='reflecting'&&s.bible){const name=JSON.parse(messages[1].content).name;const notes=actorBible(n,s.bible,name);if(notes)messages=[{...messages[0],content:messages[0].content+'\n\n'+notes},...messages.slice(1)];}
+  if(proposal.phase==='reflecting'&&(s.bible||sceneMode==='split')){const name=JSON.parse(messages[1].content).name;const ids=Object.entries(shadow.snapshot.meta.actorNames).filter(([,v])=>v===name);const notes=[actorBible(n,s.bible,name),compileAnchors(anchors,'','',name),sceneMode==='split'&&ids.length===1?disclosureContext(n,shadow.snapshot,ids[0][0],String(shadow.snapshot.meta.actorMotives?.[ids[0][0]]??'')):''].filter(Boolean).join('\n');if(notes)messages=[{...messages[0],content:messages[0].content+'\n\n'+notes},...messages.slice(1)];}
   const r=await call({model:generation.model,messages,max_completion_tokens:proposal.phase==='interpreting'?1600:proposal.phase==='reflecting'?3000:6200,temperature:.4,...config});
   transcript=appendProposal(shadow.snapshot,transcript,{phase:proposal.phase,...r});
  }
  const sources=localSources(n);
- const projected=s.bible?previewNativeDynamic(shadow.snapshot,transcript):undefined;
+ const projected=s.bible||sceneMode==='split'?previewNativeDynamic(shadow.snapshot,transcript):undefined;
  const priorEvents=new Set(shadow.snapshot.world.loop.lab.outcomes.map((_,i)=>shadow.snapshot.world.worldId+':event:'+i));
  const freshActors=projected?.prep.visible.filter(e=>!priorEvents.has(e.id)).map(e=>{const i=Number(e.id.split(':').at(-1)),o=projected.prep.next.loop.lab.outcomes[i];return o?projected.s.meta.actorNames[o.actorId]??'':'';}).join(' ')??'';
- const variable=[buildWorldlineVariablePrompt(w),compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),compileLocalBible(n,s.bible,p.player,(shadow.snapshot.meta.scenes.find(x=>x.id===action.scene)?.title??w.location)+' '+freshActors),compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
- const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true});
+ const sceneTitle=shadow.snapshot.meta.scenes.find(x=>x.id===action.scene)?.title??w.location;
+ const sceneBible=sceneMode==='focused'?compileSceneBible(n,s.bible,p.player,sceneTitle,projected?sceneDelta(projected.s,projected.prep).map(e=>e.actor):[],restOnly(p.player)):compileLocalBible(n,s.bible,p.player,sceneTitle+' '+freshActors);
+ const identity=compileAnchors(anchors,p.player+' '+sceneTitle+' '+freshActors,n.history.slice(-4).map(m=>String((m.content as {text?:string})?.text??'')).join('\n'));
+ const variable=[buildWorldlineVariablePrompt(w),identity,compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),sceneBible,compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
+ const director=readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key);
+ const cutaways=sceneMode==='split'&&projected&&s.fixed===LOCAL_FIXED&&!director.standing&&!director.next?selectCutaway(projected.s,projected.prep,p.player):[];
+ const split=cutaways.length>0&&await approve('split-scene');
+ const dialogue=sceneMode==='split'&&!split&&projected?dialogueActor(projected.s,p.player,action.scene,action.elapsed,n):undefined;
+ const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true,localScene:sceneMode==='focused',localSplit:split,localDialogue:dialogue?.name});
  if(!draft?.systemText)throw Error('LOCAL_WORLD_CONTEXT_REQUIRED');
  let req:PilotRequest={model:generation.model,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:generation.maxTokens,temperature:generation.temperature,...config};
+ if(split){const actor=cutaways[0].actor;req={...req,messages:[{role:'system',content:'你是繁體中文群像小說作者。只寫獨立人物場景，讓志向透過行動自然呈現，不講解設定。'+actorBible(n,s.bible,actor)+'\n'+compileAnchors(anchors,'','',actor)+'\n'+disclosureContext(n,projected!.s,Object.entries(projected!.s.meta.actorNames).find(([,name])=>name===actor)?.[0]??'',cutaways.map(e=>e.description).join(' '))},{role:'system',content:draft.systemText},{role:'user',content:p.player}]};}
+ if(dialogue){req={...req,messages:[{role:'system',content:dialogueSystem(n,projected!.s,s.bible,anchors,dialogue,draft.parts.fixed,formatDirector(director))+'\n\n'+disclosureContext(n,projected!.s,dialogue.id,p.player)},{role:'system',content:draft.systemText},...actorConversation(n,projected!.s,dialogue.id,action.scene),{role:'user',content:p.player}]};}
+ // Experimental prose craft direction, not a new plot or action planner.
+ if(sceneMode==='split'&&!split)req={...req,messages:[{...req.messages[0],content:req.messages[0].content+'\n\n【小說場面】以最新行動的實際重點切入，避免每回合重複光線、氣味、窗外聲音及人物起身的開場。角色對話要回應彼此說過的話，有自己的語氣和理由；用具體動作、選擇、反應表現性格，不必每次解說人格或人生夢想。平靜場面也可以有生活趣味，不刻意製造衝突、任務或懸念。玩家仍在研究時保留進行中的狀態，不擅自收起物品或宣布完成；沿用前文人稱。只寫當下可發生的進展。'},...req.messages.slice(1)]};
  let bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
  const names=[...w.npcs.map(x=>x.name),...Object.values(shadow.snapshot.meta.actorNames),w.protagonist.split(/[，,、；;：:。]/u)[0]];
  const normalize=(raw:string)=>normalizeLocalProse(extractWardrobeEnvelope(raw,{user:'',characters:{}},[]).visibleText,names).trim();
  const recent=n.history.filter(m=>m.role==='model').slice(-4).map(m=>String((m.content as {text?:string}).text??''));
- let prose=normalize((await call(req)).raw);
- if(localProseRepetition(prose,recent,p.player)){
+ const longHistory=sceneMode==='split'?n.history.filter(m=>m.role==='model').slice(-32).map(m=>String((m.content as {text?:string}).text??'')):[];
+ const repeated=(text:string)=>localProseRepetition(text,recent,p.player)||localLongPassageRepetition(text,longHistory,p.player);
+ let prose:string;
+ if(split){
+  const name=w.protagonist.split(/[，,、；;：:。]/u)[0],view=inferRestView(recent.at(-1)??'',name),subject=view==='third'?name:'你';
+  const restReq:PilotRequest={...req,messages:restFrameRequest(w.location||sceneTitle,action.elapsed,view,name),max_completion_tokens:Math.min(900,generation.maxTokens)};
+  const frame=normalize((await call(restReq)).raw);
+  const playerFrame=validateRestFrame(frame,w.npcs.map(a=>a.name),w.inventory)&&!repeated(frame)?frame:fallbackRestFrame(action.elapsed,subject);
+  let npc=normalize((await call(req)).raw);
+  const issue=()=>identityIssue(npc,anchors)||npcFrameIssue(npc,cutaways[0].actor,[name])||(repeated(npc)?'重複已接受的故事':'');
+  const reason=issue();
+  if(reason){
+   if(!await approve('split-rewrite'))throw Error('LOCAL_SPLIT_NPC_INVALID_NOT_COMMITTED: '+reason);
+   req={...req,messages:[req.messages[0],req.messages[1],{role:'system',content:'上一個候選鏡頭未被接受，原因：'+reason+'。請直接重寫同一已完成事件，勿重演歷史，勿新增時間、玩家或新承諾。'},req.messages.at(-1)!]};
+   bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
+   npc=normalize((await call(req)).raw);if(issue())throw Error('LOCAL_SPLIT_NPC_INVALID_NOT_COMMITTED: '+issue());
+  }
+  prose=withRestDuration(playerFrame,action.elapsed)+'\n\n——\n\n'+npc;
+ }else prose=normalize((await call(req)).raw);
+ const proseIssue=()=>identityIssue(prose,anchors)||(repeated(prose)?'重複已接受的故事':'');
+ if(!split&&proseIssue()){
   if(!await approve('rewrite'))throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED');
-  req={...req,messages:[...req.messages.slice(0,2),{role:'system',content:'上一個候選回覆重複了既有段落，未被接受。直接承接最後已接受故事的結尾，實際回應最新玩家行動；只寫新的進展，勿重述已完成動作或沿用上一段開頭。保持原有時間及世界事件，不以跳時間、增加危機或替玩家作決定解決重複。'},...req.messages.slice(2)]};
+  req={...req,messages:[...req.messages.slice(0,2),{role:'system',content:'上一個候選回覆未被接受（'+proseIssue()+'）。直接承接最後已接受故事的結尾，實際回應最新玩家行動；只寫新的進展，勿重述已完成動作或沿用上一段開頭。保持原有時間及世界事件，不以跳時間、增加危機或替玩家作決定解決重複。'},...req.messages.slice(2)]};
   bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
-  prose=normalize((await call(req)).raw);if(localProseRepetition(prose,recent,p.player))throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED');
+  prose=normalize((await call(req)).raw);if(proseIssue())throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED: '+proseIssue());
  }
  if(!prose||prose.length>40000||/<\/?npc_cutaway\b/i.test(prose))throw Error('LOCAL_PROSE_INVALID');
  const result=await finalizeNativeShadow(shadow,bound,input,req,{jobId:draft.jobId,replyId:draft.replyId,content:{text:prose},at:Date.now()});
