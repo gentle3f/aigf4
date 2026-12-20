@@ -5,7 +5,7 @@
 import {newDynamicGame,startTurn,interpretationMessages,npcReflectionMessages,expansionMessages,finishInterpretation,finishReflection,finishExpansion,proposed,dynamicNarrationContext,type Snapshot,type Game25} from './worldRuntimeDynamicLab.js';
 import {enableRestCycle} from './worldRuntimeLocalRestR59.js';
 import {prepareLocalContacts} from './worldRuntimeLocalContactR58.js';
-import {commitWorldTurn} from './worldRuntimeBridgeLab.js';
+import {commitWorldTurn,type AcceptedGroup,type AcceptedLocations} from './worldRuntimeBridgeLab.js';
 import type {Message} from './worldRuntimePlayableLab.js';
 export type Phase='interpreting'|'reflecting'|'expanding';
 export type Answer={phase:Phase;raw:string;usd:number;diem:number};
@@ -57,7 +57,7 @@ export function previewNativeDynamic(base:Snapshot,t:DynamicTranscript){
  const p=proposed(g);
  return {...p,context:dynamicNarrationContext(g),spentUSD:g.spentUSD,spentDiem:g.spentDiem};
 }
-export function commitNativeDynamic(base:Snapshot,t:DynamicTranscript,replyId:string):Snapshot{
+export function commitNativeDynamic(base:Snapshot,t:DynamicTranscript,replyId:string,group?:AcceptedGroup,observationOnly?:true,locations?:AcceptedLocations):Snapshot{
  const {s,prep}=previewNativeDynamic(base,t);
- return {...s,world:commitWorldTurn(s.world,prep,replyId)};
+ return {...s,world:commitWorldTurn(s.world,prep,replyId,group,observationOnly,locations)};
 }

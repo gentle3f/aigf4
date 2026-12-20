@@ -1,3 +1,4 @@
+import {groupTurn,readPublicLines} from './worldRuntimeLocalGroupR70.js';
 /** R67 character-local dialogue projection. The omniscient story is not
  * a character's memory. A scoped conversation is used only when the
  * current scene and addressee are unambiguous. No extra inference call. */
@@ -24,7 +25,7 @@ export function dialogueActor(s:Snapshot,player:string,scene:string,elapsed:numb
  const direct=local.filter(([,name])=>addressed(name,player));
  if(direct.length===1)return {id:direct[0][0],name:direct[0][1]};
  if(direct.length||!follow(player)||local.length!==1)return undefined;
- const r=s.world.receipts.at(-1);if(!r||r.scene!==scene)return undefined;
+ const r=s.world.receipts.at(-1);if(!r||r.observationOnly||r.scene!==scene)return undefined;
  const last=n.history.find(m=>m.id===r.turnId);
  const reply=n.history.find(m=>m.id===r.acceptedId);
  const [id,name]=local[0];
@@ -53,9 +54,12 @@ export function actorConversation(n:Native,s:Snapshot,id:string,scene:string):Ms
  const byId=new Map(n.history.map(m=>[m.id,m])),rows:Msg[][]=[];
  let open=false;
  for(const r of s.world.receipts.slice(-200)){
+  if(r.observationOnly){open=false;continue;}
   if(r.scene!==scene){open=false;continue;}
   const u=byId.get(r.turnId),a=byId.get(r.acceptedId);if(u?.role!=='user'||a?.role!=='model')continue;
   const player=txt(u),prose=txt(a).split(/\n\s*[—─]{2,}\s*\n/u)[0];
+  const group=r.group??groupTurn({...s,world:{...s.world,scene:r.scene}},player,r.scene,0);
+  if(group){const lines=readPublicLines(prose,group.actors);if(lines&&group.actors.some(a=>a.id===id))rows.push([{role:'user',content:player.slice(0,1600)},{role:'assistant',content:prose.slice(0,3000)}]);open=false;continue;}
   const direct=addressed(name,player);
   const allowed=direct||(open&&follow(player)&&local.length===1)||(local.length===1&&arrival(player,title));
   if(!allowed){open=false;continue;}

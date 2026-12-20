@@ -40,3 +40,15 @@ export function identityIssue(text:string,rows:Anchor[]){
  }
  return '';
 }
+
+/** Scoped one-speaker scene only. Catch persistent contradictory pronouns
+ * outside dialogue when there is no other named character in the passage.
+ * Do not replace pronouns, or guess the identity of an ambiguous person. */
+export function scopedIdentityIssue(text:string,rows:Anchor[],name:string){
+ const a=rows.find(x=>x.name===name);if(!a?.gender)return '';
+ const outside=text.replace(/「[^」]*」|『[^』]*』|“[^”]*”/gu,' ');
+ if(!outside.includes(name)||rows.some(x=>x.name!==name&&outside.includes(x.name)))return '';
+ const wrong=a.gender==='female'?'他':'她',right=a.gender==='female'?'她':'他';
+ const count=(x:string)=>[...outside.matchAll(new RegExp('(?:^|[。！？；，\\n])\\s*'+x+'(?:沒有|沒|不|的|將|拿|坐|站|說|説|道|抬|低|伸|轉|走|看|望|靠|輕|放|把|又|仍|便|正|也)','gu'))].length;
+ return count(wrong)>=2&&count(right)===0?name+' 的連續敘事代詞與已確認身份矛盾':'';
+}

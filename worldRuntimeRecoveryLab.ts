@@ -4,12 +4,12 @@
 import {canonicalContextJson,hashContextJson} from './contextFingerprint.js';
 import type {NativeShadow,Anchor} from './worldRuntimeNativeBridgeLab.js';
 import type {Snapshot} from './worldRuntimeDynamicLab.js';
-import {prepareWorldTurn,commitWorldTurn} from './worldRuntimeBridgeLab.js';
+import {prepareWorldTurn,commitWorldTurn,type AcceptedGroup,type AcceptedLocations} from './worldRuntimeBridgeLab.js';
 import type {Worldline} from './worldline.js';
 import {commitNativeDynamic,type DynamicTranscript} from './worldRuntimeNativeDynamicLab.js';
 type Accepted=NativeShadow['accepted'][number];
 type Base={anchor:Anchor;snapshot:Snapshot;accepted:Accepted[];panelDigest:string};
-type Step={anchor:Anchor;accepted:Accepted;elapsed:number;scene:string;panelDigest:string;dynamic?:DynamicTranscript};
+type Step={anchor:Anchor;accepted:Accepted;elapsed:number;scene:string;panelDigest:string;dynamic?:DynamicTranscript;group?:AcceptedGroup;observationOnly?:true;locations?:AcceptedLocations};
 export type Recovery={version:1;base:Base;steps:Step[]};
 const equal=(a:unknown,b:unknown)=>canonicalContextJson(a)===canonicalContextJson(b);
 const maxSteps=64;
@@ -22,7 +22,7 @@ export async function nativePanelDigest(w:Worldline){
 function apply(b:Base,s:Step):Base{
  if(s.anchor.key!==b.anchor.key||s.anchor.createdAt!==b.anchor.createdAt||s.anchor.length!==b.anchor.length+2||s.anchor.turn!==b.anchor.turn+1||b.accepted.some(a=>a.userId===s.accepted.userId||a.replyId===s.accepted.replyId||a.jobId===s.accepted.jobId))throw Error('RECOVERY_STEP_INVALID');
  if(s.dynamic&&(s.dynamic.turnId!==s.accepted.userId||s.dynamic.elapsed!==s.elapsed||s.dynamic.scene!==s.scene))throw Error('RECOVERY_DYNAMIC_INPUT_MISMATCH');
- const snapshot=s.dynamic?commitNativeDynamic(b.snapshot,s.dynamic,s.accepted.replyId):{...b.snapshot,world:commitWorldTurn(b.snapshot.world,prepareWorldTurn(b.snapshot.world,{turnId:s.accepted.userId,elapsed:s.elapsed,scene:s.scene}),s.accepted.replyId)};
+ const snapshot=s.dynamic?commitNativeDynamic(b.snapshot,s.dynamic,s.accepted.replyId,s.group,s.observationOnly,s.locations):{...b.snapshot,world:commitWorldTurn(b.snapshot.world,prepareWorldTurn(b.snapshot.world,{turnId:s.accepted.userId,elapsed:s.elapsed,scene:s.scene}),s.accepted.replyId,s.group,s.observationOnly,s.locations)};
  return {anchor:s.anchor,snapshot,accepted:[...b.accepted,s.accepted],panelDigest:s.panelDigest};
 }
 export function verifyRecovery(s:NativeShadow){
@@ -37,7 +37,8 @@ export function appendNativeRecovery(before:NativeShadow,after:NativeShadow,elap
  const points=verifyRecovery(before);
  const r=before.recovery??{version:1 as const,base:{anchor:before.anchor,snapshot:before.snapshot,accepted:before.accepted,panelDigest:beforePanel},steps:[]};
  if(points.length&&points.at(-1)!.panelDigest!==beforePanel)throw Error('RECOVERY_PANEL_CHANGED');
- let steps=[...r.steps,{anchor:after.anchor,accepted:after.accepted.at(-1)!,elapsed,scene,panelDigest:afterPanel,...(dynamic?{dynamic:structuredClone(dynamic)}:{})}];
+ const {group,observationOnly,locations}=after.snapshot.world.receipts.at(-1)??{};
+ let steps=[...r.steps,{anchor:after.anchor,accepted:after.accepted.at(-1)!,elapsed,scene,panelDigest:afterPanel,...(dynamic?{dynamic:structuredClone(dynamic)}:{}),...(group?{group:structuredClone(group)}:{}),...(observationOnly?{observationOnly}:{}),...(locations?{locations:structuredClone(locations)}:{})}];
  let base=r.base;
  if(steps.length>maxSteps){base=apply(base,steps[0]);steps=steps.slice(1);}
  const result={...after,recovery:{version:1 as const,base,steps}};

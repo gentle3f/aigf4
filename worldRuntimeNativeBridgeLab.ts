@@ -1,3 +1,6 @@
+import {collectAcceptedLocations,acceptedLocationEvidence} from './worldRuntimeLocalLocationR75.js';
+import {observationContext,verifiedRoute,verifiedSpeakers,acceptedContinuation} from './worldRuntimeLocalRoutingR74.js';
+import {groupEngineContext,groupArrivalContext,groupTurn,readPublicLines} from './worldRuntimeLocalGroupR70.js';
 import {dialogueEngineContext} from './worldRuntimeLocalKnowledgeR67.js';
 import {splitNpcContext} from './worldRuntimeLocalSplitR64.js';
 import {localSceneContext} from './worldRuntimeLocalSceneR63.js';
@@ -13,7 +16,7 @@ import {digestWorldlineContext} from './durableWorldlineTurn.js';
 import {canonicalContextJson,hashContextJson,projectCloudContextMessage} from './contextFingerprint.js';
 import {decodeNativeSeed} from './worldRuntimeCompactSeedR42.js';
 import type {Snapshot} from './worldRuntimeDynamicLab.js';
-import {prepareWorldTurn,commitWorldTurn,appendWorldEvents,type PreparedTurn} from './worldRuntimeBridgeLab.js';
+import {prepareWorldTurn,commitWorldTurn,appendWorldEvents,type PreparedTurn,type AcceptedGroup} from './worldRuntimeBridgeLab.js';
 import {finalizeStoryState} from './serverTurnFinalizer.js';
 import type {TurnHistoryRow} from './durableChatTurn.js';
 import type {PilotRequest} from './generationQueuePilot.js';
@@ -24,7 +27,7 @@ type Payload={appSettings:Record<string,string>;[key:string]:unknown};
 export type Native={key:string;payload:Payload;history:readonly TurnHistoryRow[]};
 export type Anchor={key:string;createdAt:number;turn:number;historyDigest:string;worldDigest:string;length:number};
 export type NativeShadow={schema:31;anchor:Anchor;snapshot:Snapshot;actorBindings:{id:string;nativeId:string;name:string}[];accepted:{userId:string;replyId:string;jobId:string}[];recovery?:Recovery};
-export type Draft={shadow:NativeShadow;input:Native;prepared:PreparedTurn;parts:Worldline2PromptParts;worldDigest:string;userId:string;jobId:string;replyId:string;directorNextId?:string;dynamic?:DynamicTranscript;systemText?:string;seal:string};
+export type Draft={shadow:NativeShadow;input:Native;prepared:PreparedTurn;parts:Worldline2PromptParts;worldDigest:string;userId:string;jobId:string;replyId:string;directorNextId?:string;dynamic?:DynamicTranscript;systemText?:string;group?:AcceptedGroup;observationOnly?:true;seal:string};
 export type BoundDraft=Draft&{requestDigest:string};
 const hash=(v:unknown)=>hashContextJson(canonicalContextJson(v));
 const readStore=(p:Payload)=>({getItem:(k:string)=>p.appSettings[k]??null,setItem:()=>{throw Error('READ_ONLY');},removeItem:()=>{throw Error('READ_ONLY');}});
@@ -93,7 +96,7 @@ export async function initializeNativeShadow(n:Native,raw:string,worldId:string,
 }
 import {localNovelContext} from './worldRuntimeLocalProseR50.js';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean;localProse?:boolean;localScene?:boolean;localSplit?:boolean;localDialogue?:string}):Promise<Draft|null>{
+export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated:Worldline2PromptParts,opts:{enabled:boolean;elapsed:number;scene:string;jobId:string;replyId:string;dynamic?:DynamicTranscript;appendixOnly?:boolean;localProse?:boolean;localScene?:boolean;localSplit?:boolean;localDialogue?:string;localGroup?:boolean;localGroupArrival?:boolean;localObservation?:boolean;verifiedPresence?:boolean}):Promise<Draft|null>{
  if(!opts.enabled)return null;
  const w=active(n),settings=readFullPromptSettings(readStore(n.payload),n.key);
  // A current-turn complete variable override takes precedence; do not
@@ -121,11 +124,20 @@ export async function prepareNativeShadow(shadow:NativeShadow,n:Native,generated
  const worldDigest=await digestWorldlineContext(w,projectWorld(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources(n),w.canonArchived),{director,fixedPrompt:settings.fixedPrompt,variableOverride:settings.variableOverride});
  // The local novel path keeps the same causal projection but lets the
  // narrator write full prose instead of the R43 tagged rest renderer.
- const context=proposal&&opts.localProse?(opts.localDialogue?dialogueEngineContext(proposal.s,prepared,opts.localDialogue):opts.localSplit?splitNpcContext(proposal.s,prepared,textOf(user)):opts.localScene?localSceneContext(proposal.s,prepared,textOf(user),proposal.context):localNovelContext(proposal.context)):proposal?.context;
+ if(opts.localObservation&&(!proposal||!opts.localProse||opts.elapsed!==0||opts.localGroup||opts.localDialogue||opts.localGroupArrival||opts.localSplit))throw Error('LOCAL_OBSERVATION_SCOPE_INVALID');
+ const evidence=opts.verifiedPresence&&proposal?acceptedLocationEvidence(n,proposal.s):[];
+ const prior=opts.verifiedPresence&&proposal?acceptedContinuation(n,proposal.s,opts.scene):undefined;
+ const verified=opts.verifiedPresence&&proposal?verifiedRoute(proposal.s,textOf(user),opts.scene,opts.elapsed,evidence,prior):undefined;
+ const scope=verified?verifiedSpeakers(verified,textOf(user)):undefined;
+ if(opts.verifiedPresence&&(!verified||verified.kind==='elapsed'||Boolean(scope)!==Boolean(opts.localGroup)||(verified.kind==='observe')!==Boolean(opts.localObservation)||opts.localDialogue||opts.localGroupArrival||opts.localSplit))throw Error('LOCAL_VERIFIED_ROUTE_MISMATCH');
+ const context=proposal&&opts.localProse?(opts.localObservation?observationContext(proposal.s,opts.scene,textOf(user),evidence,prior):opts.localGroupArrival?groupArrivalContext(proposal.s,prepared,textOf(user)):opts.localGroup?groupEngineContext(proposal.s,prepared,textOf(user),scope):opts.localDialogue?dialogueEngineContext(proposal.s,prepared,opts.localDialogue):opts.localSplit?splitNpcContext(proposal.s,prepared,textOf(user)):opts.localScene?localSceneContext(proposal.s,prepared,textOf(user),proposal.context):localNovelContext(proposal.context)):proposal?.context;
  const appended=proposal?{...parts,variable:parts.variable+'\n\n'+context}:appendWorldEvents(parts,prepared,true);
  // Always show explicit time, even when there are no new events.
  const result={...appended,variable:appended.variable+'\n\n【自主世界試驗】自接駁基準起累計虛構時間 '+prepared.next.loop.lab.tick+' 小時；本輪推進 '+opts.elapsed+' 小時。此數值不改寫既有故事時間。'};
- const draft={shadow:structuredClone(shadow),input:structuredClone(n),prepared,parts:result,worldDigest,userId:user.id,jobId:opts.jobId,replyId:opts.replyId,directorNextId:director.next?.id,...(dynamic?{dynamic:structuredClone(dynamic)}:{}),...(opts.appendixOnly?{systemText:result.variable.slice(parts.variable.length).trim()}: {})};
+ const g=opts.localGroup&&proposal?(opts.verifiedPresence?scope:groupTurn(proposal.s,textOf(user),opts.scene,opts.elapsed)):undefined;
+ if(opts.localGroup&&!g)throw Error('LOCAL_GROUP_SCOPE_INVALID');
+ const group:AcceptedGroup|undefined=g?{version:1,basis:g.actors.length===1?'accepted-single':'accepted-group',...g}:undefined;
+ const draft={shadow:structuredClone(shadow),input:structuredClone(n),prepared,parts:result,worldDigest,userId:user.id,jobId:opts.jobId,replyId:opts.replyId,directorNextId:director.next?.id,...(dynamic?{dynamic:structuredClone(dynamic)}:{}),...(group?{group}:{}),...(opts.localObservation?{observationOnly:true as const}:{}),...(opts.appendixOnly?{systemText:result.variable.slice(parts.variable.length).trim()}: {})};
  return {...draft,seal:await hash(draft)};
 }
 /** Bind the exact primary request AFTER the existing editable prompt review.
@@ -147,7 +159,9 @@ export async function finalizeNativeShadow(current:NativeShadow,d:BoundDraft,n:N
  if(current.accepted.some(x=>x.userId===d.userId||x.jobId===d.jobId||x.replyId===d.replyId))throw Error('NATIVE_ALREADY_ACCEPTED');
  const native=finalizeStoryState({payload:n.payload,conversationKey:n.key,replyId:d.replyId,latestUserMessage:textOf(n.history.at(-1)),content:accepted.content,worldActive:true,directorNextId:d.directorNextId,at:accepted.at});
  const history=[...n.history,{id:d.replyId,role:'model',createdAt:accepted.at,content:native.content}];
- const nextSnapshot=d.dynamic?commitNativeDynamic(current.snapshot,d.dynamic,d.replyId):{...current.snapshot,world:commitWorldTurn(current.snapshot.world,d.prepared,d.replyId)};
+ if(d.group&&!readPublicLines(native.content.text??'',d.group.actors))throw Error('LOCAL_GROUP_ACCEPTANCE_INVALID');
+ const locations=d.observationOnly?collectAcceptedLocations(n,d.dynamic?previewNativeDynamic(current.snapshot,d.dynamic).s:current.snapshot,d.prepared.input.scene,native.content.text??''):undefined;
+ const nextSnapshot=d.dynamic?commitNativeDynamic(current.snapshot,d.dynamic,d.replyId,d.group,d.observationOnly,locations):{...current.snapshot,world:commitWorldTurn(current.snapshot.world,d.prepared,d.replyId,d.group,d.observationOnly,locations)};
  const next:NativeShadow={...current,anchor:await anchor({key:n.key,payload:native.payload,history}),snapshot:nextSnapshot,accepted:[...current.accepted,{userId:d.userId,replyId:d.replyId,jobId:d.jobId}]};
  return {...native,history,shadow:next};
 }

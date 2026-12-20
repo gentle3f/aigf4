@@ -34,9 +34,11 @@ const draftDirty=()=>fixedBaseline!==undefined&&$<HTMLTextAreaElement>('fixed').
 const scrollLatest=()=>{const story=$('story');story.scrollTop=story.scrollHeight;};
 const allowed=import.meta.env?.VITE_AIGF_WORLD_RUNTIME_CANDIDATE==='1'&&import.meta.env?.VITE_AIGF_ATOMIC_TARGET==='pilot';
 let generationKey='',generationBaseline='';
-let narrativeKey='',narrativeBaseline:LocalNarrativeMode|undefined;
+type NarrativeChoice=LocalNarrativeMode|'verified';
+let narrativeKey='',narrativeBaseline:NarrativeChoice|undefined;
 const narrativeInput=()=>$<HTMLSelectElement>('narrative-mode');
-function renderNarrative(){const mode=save.narrativeMode??'stable';if(narrativeKey!==save.native.key||!narrativeBaseline||narrativeInput().value===narrativeBaseline){narrativeInput().value=mode;narrativeKey=save.native.key;narrativeBaseline=mode;}narrativeInput().disabled=busy||!!save.pending;$<HTMLButtonElement>('narrative-save').disabled=busy||!!save.pending;$('narrative-active').textContent='小說引擎：'+(mode==='experimental'?'實驗模式 R69（可切回穩定）':'穩定模式 R61');}
+const narrativeChoice=(s:LocalSave):NarrativeChoice=>s.narrativeMode==='experimental'&&s.presenceMode==='verified'?'verified':s.narrativeMode??'stable';
+function renderNarrative(){const mode=narrativeChoice(save);if(narrativeKey!==save.native.key||!narrativeBaseline||narrativeInput().value===narrativeBaseline){narrativeInput().value=mode;narrativeKey=save.native.key;narrativeBaseline=mode;}narrativeInput().disabled=busy||!!save.pending;$<HTMLButtonElement>('narrative-save').disabled=busy||!!save.pending;$('narrative-active').textContent='小說引擎：'+(mode==='verified'?'嚴格 NPC 認知模式 R74（實驗）':mode==='experimental'?'實驗模式 R70（可切回穩定）':'穩定模式 R61');}
 
 const generationInputs=():LocalGenerationSettings=>({model:$<HTMLSelectElement>('generation-model').value,maxTokens:Number($<HTMLInputElement>('generation-tokens').value),temperature:Number($<HTMLInputElement>('generation-temperature').value)});
 function generationOption(model:string){const select=$<HTMLSelectElement>('generation-model');if(model&&!Array.from(select.options).some(o=>o.value===model)){const opt=document.createElement('option');opt.value=model;opt.textContent=model;select.append(opt);}}
@@ -125,6 +127,16 @@ async function init(){
  status(save.pending?'上次未完成回合仍保留，可能已收費。可手動放棄後再輸入，不會自動重送。':'本機故事已載入。');
 }
 const lock=async<T>(fn:()=>Promise<T>):Promise<T>=>{if(!navigator.locks)throw Error('瀏覽器不支援本機回合鎖');return navigator.locks.request('aigf-r50-local-game',{ifAvailable:true},async l=>{if(!l)throw Error('另一個分頁正在處理回合');return fn();});};
+// Read provider capability only for a group request. Do not infer
+// structured-output support from a model's name or silently switch models.
+async function groupSchemaCapability(model:string){
+ try{
+  const r=await fetch('/api/venice-models',{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+  if(!r.ok)return false;
+  const j=await r.json(),m=Array.isArray(j.data)?j.data.find((x:any)=>x.id===model):undefined;
+  return m?.model_spec?.capabilities?.supportsResponseSchema===true&&m.model_spec.offline!==true&&m.model_spec.capabilities.supportsE2EE!==true;
+ }catch{return false;}
+}
 async function direct(req:PilotRequest){
  // Synchronous authenticated proxy only; no queue parameter, no VPS or cloud RPC.
  const r=await fetch('/api/venice-chat',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...req,stream:false}),signal:AbortSignal.timeout(240000)});
@@ -137,7 +149,7 @@ async function direct(req:PilotRequest){
 $<HTMLFormElement>('login').onsubmit=async e=>{e.preventDefault();try{const password=$<HTMLInputElement>('password');const r=await fetch('/api/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:password.value})});password.value='';if(!r.ok)throw Error('網站密碼不正確');await init();}catch(e){status(String(e));}};
 $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('player'),text=player.value.trim();if(!text)return;busy=true;render();try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
- const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary());
+ const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='group-dialogue'?'多人對話將分開生成各角色的反應（最多三次模型請求），避免互相讀取私人記憶。是否繼續？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary(),undefined,groupSchemaCapability);
  await store.install(next,pending.revision);save=next;player.value='';status('已保存本機故事及世界狀態。');});
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};
@@ -161,7 +173,7 @@ $('search-button').onclick=()=>{
  for(const m of matches.slice(-50).reverse()){const button=document.createElement('button');button.className='secondary search-result';const text=String((m.content as {text?:string}).text??''),at=text.toLocaleLowerCase().indexOf(q);button.textContent=(m.role==='user'?'你：':'旁白：')+text.slice(Math.max(0,at-30),at+100);button.onclick=()=>{showAll=true;render();const target=Array.from($('story').querySelectorAll<HTMLElement>('article[data-message-id]')).find(a=>a.dataset.messageId===m.id);if(target){target.scrollIntoView({block:'center'});target.classList.add('search-hit');setTimeout(()=>target.classList.remove('search-hit'),1800);}};out.append(button);}
 };
 $<HTMLInputElement>('search-history').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('search-button').click();}};
-$('narrative-save').onclick=async()=>{if(busy)return;try{const value=narrativeInput().value;if(value!=='stable'&&value!=='experimental')throw Error('無效小說引擎');const expected=narrativeBaseline,key=narrativeKey;if(value===expected)return;if(value==='experimental'&&!confirm('啟用實驗小說引擎？只影響往後回合。部分場景需額外生成，會先確認；人物知情、時間及文筆仍可能出錯。可隨時切回穩定模式。')){narrativeInput().value=expected??'stable';return;}await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');if(save.native.key!==key||(save.narrativeMode??'stable')!==expected)throw Error('小說引擎設定已變更，請重新載入');const next=await validateLocalSave({...save,narrativeMode:value,revision:save.revision+1});await store.install(next,save.revision);narrativeBaseline=value;await sync();status('已切換小說引擎；原有故事不變。');});}catch(e){status(String(e));}};
+$('narrative-save').onclick=async()=>{if(busy)return;try{const value=narrativeInput().value;if(value!=='stable'&&value!=='experimental'&&value!=='verified')throw Error('無效小說引擎');const expected=narrativeBaseline,key=narrativeKey;if(value===expected)return;if(value!=='stable'&&!confirm(value==='verified'?'啟用嚴格 NPC 認知模式？未確認人物在場時，會先觀察或尋找；已確認後才進行獨立對話。多人場景可能需要額外生成。只影響往後回合，可切回其他模式。':'啟用實驗小說引擎？只影響往後回合。部分場景需額外生成，會先確認；人物知情、時間及文筆仍可能出錯。可隨時切回穩定模式。')){narrativeInput().value=expected??'stable';return;}await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');if(save.native.key!==key||narrativeChoice(save)!==expected)throw Error('小說引擎設定已變更，請重新載入');const next=await validateLocalSave({...save,narrativeMode:value==='verified'?'experimental':value,presenceMode:value==='verified'?'verified':undefined,revision:save.revision+1});await store.install(next,save.revision);narrativeBaseline=value;await sync();status('已切換小說引擎；原有故事不變。');});}catch(e){status(String(e));}};
 $('generation-save').onclick=async()=>{if(busy)return;try{const value=generationInputs();resolveLocalGeneration(value,getSitePrimary(),save.archivePrimary);await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');if(JSON.stringify(save.generation??{model:'',maxTokens:3200,temperature:.82})!==generationBaseline)throw Error('模型設定已變更，請重新載入');await store.install({...save,generation:value,revision:save.revision+1},save.revision);generationBaseline=JSON.stringify(value);await sync();status('已保存生成設定。');});}catch(e){status(String(e));}};
 $('generation-refresh').onclick=async()=>{if(busy)return;const button=$<HTMLButtonElement>('generation-refresh');button.disabled=true;try{const models=await listVeniceTextModels();for(const m of models)generationOption(m.id);status('已載入 '+models.length+' 個模型選項。');}catch(e){status('無法讀取模型清單：'+String(e));}finally{button.disabled=busy||!!save.pending;}};
 window.addEventListener('storage',e=>{if(e.key===CHAT_MODEL_SETTINGS_STORAGE_KEY&&save)renderGeneration();});
