@@ -530,7 +530,7 @@ export class FileManager {
         if (snapshot.rooms && this.roomManager) {
             await attempt(() => this.roomManager!.restoreImportSnapshot(snapshot.rooms!));
         }
-        await attempt(() => this.memoryManager.restoreImportSnapshot(snapshot.memory));
+        await attempt(() => this.memoryManager.restoreImportSnapshotForCloud(snapshot.memory));
         await attempt(() => this.restoreAppSettingsSnapshot(snapshot.appSettings));
 
         if (rollbackErrors.length) {
@@ -1198,7 +1198,7 @@ export class FileManager {
             try {
                 committedSnapshot = await this.runImportTransaction(async transaction => {
                     this.callbacks.beforeAllDataRestore?.();
-                    this.memoryManager.loadAllData(allData, replaceExisting);
+                    await this.memoryManager.loadAllDataForCloud(allData, replaceExisting);
                     this.roomManager?.importData(allData.rooms, replaceExisting, false, true);
 
                     const avatarFolder = zip.folder("avatars");
@@ -1306,7 +1306,7 @@ export class FileManager {
             }
             await this.preflightArchiveMedia(zip);
             await this.runImportTransaction(async transaction => {
-                this.memoryManager.loadAllData(prepared.data);
+                await this.memoryManager.loadAllDataForCloud(prepared.data);
 
                 const avatarFile = zip.file("avatar.png");
                 if (avatarFile && !prepared.skippedSourceKeys.has(personaKey)) {
