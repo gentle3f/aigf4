@@ -1,3 +1,5 @@
+import {editor40,apply40,raw40,prompt40} from './worldlineStyle40.js';
+let style40:ReturnType<typeof editor40>|undefined;
 import {slot38,go38,bind38,mount38,withBook38,context38,protect38,checkReply38,import38} from './worldlineNovel38.js';
 let undo38:LocalSave|undefined,after38=-1;
 import {createLocalHarbor,validateLocalSave,startLocalTurn,completeLocalTurn,abandonLocalTurn,type LocalSave,type LocalNarrativeMode} from './worldRuntimeLocalR50.js';
@@ -85,6 +87,7 @@ $('ensemble-save').onclick=async()=>{if(busy)return;try{if(relationInput().value
 $('ensemble-replace').onclick=async()=>{if(busy)return;try{if(candidateInput().value.trim())throw Error('請先保存或放棄群像草稿');const raw=relationInput().value;await lock(async()=>{await sync();checkEnsemble();const bible=replaceRelations(raw,save.native,save.bible),next=await validateLocalSave({...save,bible,revision:save.revision+1});await store.install(next,save.revision);save=next;resetEnsemble();await sync();status('人物關係已更新。');});}catch(e){status(String(e));}};
 
 function render(){
+ style40?.update(raw40(save),busy||!!save.pending);
  const back=$('nl-undo');if(back)back.hidden=busy||!undo38||save.revision!==after38||!!save.pending;
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
@@ -121,7 +124,7 @@ function render(){
 }
 $<HTMLTextAreaElement>('fixed').oninput=()=>{$('fixed-dirty').textContent=draftDirty()?'有未儲存修改':'';};
 function resetView(){if(ensembleDialog().open)ensembleDialog().close();if(bibleDialog().open)bibleDialog().close();generationKey='';generationBaseline='';narrativeKey='';narrativeBaseline=undefined;showAll=false;renderedHistory=undefined;fixedBaseline=undefined;directorBaseline=undefined;fixedKey='';renderedKey='';$('search-results').replaceChildren();$<HTMLInputElement>('search-history').value='';}
-const confirmDraftLoss=()=>!((narrativeBaseline&&narrativeInput().value!==narrativeBaseline)||ensembleDirty()||bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
+const confirmDraftLoss=()=>!(style40?.dirty()||(narrativeBaseline&&narrativeInput().value!==narrativeBaseline)||ensembleDirty()||bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
  store=await openLocalR50Store(slot38);const old=await store.read();
@@ -129,6 +132,16 @@ async function init(){
  if(!old){try{await store.install(await createLocalHarbor(),null);}catch(e){if(!await store.read())throw e;}}
  await sync();mount38(()=>save,()=>!busy&&!save.pending&&confirmDraftLoss()&&(!$<HTMLTextAreaElement>('player').value.trim()||confirm('放棄未送出嘅輸入？')),status);
  if(slot38){
+ style40=editor40($('nl-session'),'nl-mode',raw40(save),async(value:string)=>{
+  const expected=raw40(save),key=save.native.key;
+  await lock(async()=>{
+   await sync();
+   if(busy||save.pending||key!==save.native.key||expected!==raw40(save))throw Error('故事或風格已變更，請重新載入。');
+   const next=await validateLocalSave({...apply40(save,value),revision:save.revision+1});
+   await store.install(next,save.revision);save=next;render();
+  });
+ });
+ render();
  const undo=document.createElement('button');undo.textContent='退回上一回合';undo.className='secondary';$('nl-session').append(undo);
  undo.onclick=async()=>{if(busy||!undo38||!confirmDraftLoss()||!confirm('退回最近一回合？已付費用會保留。'))return;
  try{await lock(async()=>{await sync();if(!undo38||save.revision!==after38||save.pending)throw Error('進度或設定已變更，不能退回');
@@ -161,7 +174,7 @@ async function direct(req:PilotRequest){
 $<HTMLFormElement>('login').onsubmit=async e=>{e.preventDefault();try{const password=$<HTMLInputElement>('password');const r=await fetch('/api/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:password.value})});password.value='';if(!r.ok)throw Error('網站密碼不正確');await init();}catch(e){status(String(e));}};
 $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('player'),text=player.value.trim();if(!text)return;busy=true;render();try{
  await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const evidence=context38(save,text);const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
- const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='group-dialogue'?'多人對話將分開生成各角色的反應（最多三次模型請求），避免互相讀取私人記憶。是否繼續？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary(),undefined,groupSchemaCapability,evidence);
+ const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='group-dialogue'?'多人對話將分開生成各角色的反應（最多三次模型請求），避免互相讀取私人記憶。是否繼續？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary(),undefined,groupSchemaCapability,evidence,slot38?prompt40(base):'');
  await store.install(next,pending.revision);if(slot38){undo38=base;after38=next.revision;}save=next;player.value='';status('已保存本機故事及世界狀態。');});
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};

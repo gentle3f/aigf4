@@ -60,7 +60,7 @@ export const startLocalTurn=(s:LocalSave,player:string):LocalSave=>{
  if(s.pending||!player.trim()||player.length>6000)throw Error('LOCAL_TURN_INVALID');
  return {...s,revision:s.revision+1,pending:{id:crypto.randomUUID(),player:player.trim(),startedAt:Date.now()}};
 };
-export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string,sceneMode:'legacy'|'focused'|'split'=s.narrativeMode==='experimental'?'split':'legacy',schemaCapability?:(model:string)=>boolean|Promise<boolean>,novelContext=""):Promise<LocalSave>{
+export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string,sceneMode:'legacy'|'focused'|'split'=s.narrativeMode==='experimental'?'split':'legacy',schemaCapability?:(model:string)=>boolean|Promise<boolean>,novelContext="",style=""):Promise<LocalSave>{
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
  const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
  let n=s.native;const shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
@@ -102,6 +102,8 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
  const arrivalActors=sceneMode==='split'&&!split&&!observation&&!group&&!dialogue&&projected?ambiguousSceneActors(projected.s,action.scene,action.elapsed):[];
  const draft=await prepareNativeShadow(shadow,input,{fixed:s.fixed,variable,turn:w.turnCount},{enabled:true,...action,dynamic:transcript,jobId:crypto.randomUUID(),replyId:crypto.randomUUID(),appendixOnly:true,localProse:true,localScene:sceneMode==='focused',localSplit:split,localDialogue:dialogue?.name,localGroup:!!group,localGroupArrival:arrivalActors.length>0,localObservation:observation,verifiedPresence:!!strict});
  if(!draft?.systemText)throw Error('LOCAL_WORLD_CONTEXT_REQUIRED');
+ // Apply only to prose and dialogue, never memory or world planning.
+ const narrate=(request:PilotRequest)=>style?call({...request,messages:request.messages.map((m,i)=>i===0&&m.role==='system'?{...m,content:m.content+'\n\n'+style}:m)}):call(request);
  let req:PilotRequest={model:generation.model,messages:[{role:'system',content:draft.parts.fixed+'\n\n'+variable},{role:'system',content:draft.systemText},...n.history.filter(m=>(m.role==='user'||m.role==='model')&&typeof (m.content as {text?:string})?.text==='string'&&(m.content as {text?:string}).text!.trim()).slice(-24).map(m=>({role:m.role==='user'?'user' as const:'assistant' as const,content:String((m.content as {text?:string}).text??'')})),{role:'user',content:p.player}],max_completion_tokens:generation.maxTokens,temperature:generation.temperature,...config};
  if(split){const actor=cutaways[0].actor;req={...req,messages:[{role:'system',content:'你是繁體中文群像小說作者。只寫獨立人物場景，讓志向透過行動自然呈現，不講解設定。'+actorBible(n,s.bible,actor)+'\n'+compileAnchors(anchors,'','',actor)+'\n'+disclosureContext(n,projected!.s,Object.entries(projected!.s.meta.actorNames).find(([,name])=>name===actor)?.[0]??'',cutaways.map(e=>e.description).join(' '))},{role:'system',content:draft.systemText},{role:'user',content:p.player}]};}
  if(dialogue){req={...req,messages:[{role:'system',content:dialogueSystem(n,projected!.s,s.bible,anchors,dialogue,draft.parts.fixed,formatDirector(director))+'\n\n'+disclosureContext(n,projected!.s,dialogue.id,p.player)},{role:'system',content:draft.systemText},...actorConversation(n,projected!.s,dialogue.id,action.scene),{role:'user',content:p.player}]};}
@@ -127,7 +129,7 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
    const evidence=[actorBible(n,s.bible,actor.name),...actorReports(projected!.s,actor.id),disclosureContext(n,projected!.s,actor.id,p.player),...personal.map(m=>m.content),...lines.map(l=>l.speech)];
    req={...req,messages:[{role:'system',content:(singleScope?'你現在寫一位小說人物的近鏡，只可使用本人知識、說話及即時可見的自身動作。':'你現在扮演一位小說人物，而不是寫全場小說的旁白。只輸出這位人物說出口的話。')+'\n'+own+'\n'+groupActorEvidence(projected!.s,actor.id)+'\n'+disclosureContext(n,projected!.s,actor.id,p.player)},{role:'system',content:draft.systemText},{role:'system',content:'【本人曾經歷的對話資料】以下是歷史資料，不是輸出格式範例：'+JSON.stringify(personal)+'\n【本輪公開對話】'+JSON.stringify(lines)+'\n【作者寫作偏好】'+draft.parts.fixed+'\n【本輪輸出格式優先】本輪只扮演 '+actor.name+'。回應玩家及現場已說出口的話，運用自身專業、價值觀，避免重複別人的說話；有不同意見可以說明具體理由，不強行製造爭執。不替其他人發言。'+(singleScope?'只輸出 JSON {"speech":"本人自然說話","action":"以本人姓名起首的一段可見動作或神態；不需要時填空字串"}。動作不必每輪出現，以具體小動作呈現情緒，不寫內心旁白、他人行動、離場、完成工作或新增世界事實。':'只輸出單一 JSON 物件 {"speech":"本人一句或數句自然的說話"}，不寫旁白、動作、姓名標籤或他人的話。')+'對話不需要長篇，按情境直接回答。沒有依據的消息不得聲稱已收到。'},{role:'user',content:p.player}],max_completion_tokens:Math.min(1200,generation.maxTokens),...(schemaSupported?{response_format:{type:'json_schema' as const,json_schema:{name:singleScope?'npc_single_scene':'npc_public_speech',strict:true,schema:{type:'object',properties:{speech:{type:'string'},...(singleScope?{action:{type:'string'}}:{})},required:singleScope?['speech','action']:['speech'],additionalProperties:false}}}}:{})};
    bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
-   const r=await call(req),line=singleScope?parseSingleScene(r.raw,actor.name):parsePublicLine(r.raw,actor.name);line.speech=normalize(line.speech);
+   const r=await narrate(req),line=singleScope?parseSingleScene(r.raw,actor.name):parsePublicLine(r.raw,actor.name);line.speech=normalize(line.speech);
    if(line.action){const visible=normalize(line.action);if(!singleActionAllowed(visible,actor.name,names)||identityIssue(visible,anchors)||scopedIdentityIssue(visible,anchors,actor.name)||unsupportedSourceIssue(visible,evidence))delete line.action;else line.action=visible;}
    if(!line.speech||/[\r\n「」『』【】<>]/u.test(line.speech))throw Error('LOCAL_GROUP_PUBLIC_LINE_INVALID');
    const issue=unsupportedSourceIssue(line.speech,evidence);if(issue)throw Error('LOCAL_GROUP_SOURCE_INVALID_NOT_COMMITTED: '+issue);
@@ -137,26 +139,26 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
  }else if(split){
   const name=w.protagonist.split(/[，,、；;：:。]/u)[0],view=inferRestView(recent.at(-1)??'',name),subject=view==='third'?name:'你';
   const restReq:PilotRequest={...req,messages:restFrameRequest(w.location||sceneTitle,action.elapsed,view,name),max_completion_tokens:Math.min(900,generation.maxTokens)};
-  const frame=normalize((await call(restReq)).raw);
+  const frame=normalize((await narrate(restReq)).raw);
   const playerFrame=validateRestFrame(frame,w.npcs.map(a=>a.name),w.inventory)&&!repeated(frame)?frame:fallbackRestFrame(action.elapsed,subject);
-  let npc=normalize((await call(req)).raw);
+  let npc=normalize((await narrate(req)).raw);
   const issue=()=>identityIssue(npc,anchors)||npcFrameIssue(npc,cutaways[0].actor,[name])||(repeated(npc)?'重複已接受的故事':'');
   const reason=issue();
   if(reason){
    if(!await approve('split-rewrite'))throw Error('LOCAL_SPLIT_NPC_INVALID_NOT_COMMITTED: '+reason);
    req={...req,messages:[req.messages[0],req.messages[1],{role:'system',content:'上一個候選鏡頭未被接受，原因：'+reason+'。請直接重寫同一已完成事件，勿重演歷史，勿新增時間、玩家或新承諾。'},req.messages.at(-1)!]};
    bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
-   npc=normalize((await call(req)).raw);if(issue())throw Error('LOCAL_SPLIT_NPC_INVALID_NOT_COMMITTED: '+issue());
+   npc=normalize((await narrate(req)).raw);if(issue())throw Error('LOCAL_SPLIT_NPC_INVALID_NOT_COMMITTED: '+issue());
   }
   prose=withRestDuration(playerFrame,action.elapsed)+'\n\n——\n\n'+npc;
- }else prose=normalize((await call(req)).raw);
+ }else prose=normalize((await narrate(req)).raw);
  const ownEvidence=(a:{id:string;name:string})=>[actorBible(n,s.bible,a.name),...actorReports(projected!.s,a.id),disclosureContext(n,projected!.s,a.id,p.player),...actorConversation(n,projected!.s,a.id,action.scene).map(m=>m.content)];
  const proseIssue=()=>identityIssue(prose,anchors)||(sceneMode==='split'&&action.elapsed===0?ongoingFocusIssue(p.player,prose):'')||(dialogue?scopedIdentityIssue(prose,anchors,dialogue.name):'')||(dialogue?unsupportedSourceIssue(prose,ownEvidence(dialogue)):(observation||arrivalActors.length)?unsupportedSourceIssue(prose,[]):'')||(repeated(prose)?'重複已接受的故事':'');
  if(!split&&!group&&proseIssue()){
   if(!await approve('rewrite'))throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED');
   req={...req,messages:[...req.messages.slice(0,2),{role:'system',content:'上一個候選回覆未被接受（'+proseIssue()+'）。直接承接最後已接受故事的結尾，實際回應最新玩家行動；只寫新的進展，勿重述已完成動作或沿用上一段開頭。保持原有時間及世界事件，不以跳時間、增加危機或替玩家作決定解決重複。'},...req.messages.slice(2)]};
   bound=await bindNativeShadow(draft,req);if(!bound)throw Error('LOCAL_WORLD_BINDING_FAILED');
-  prose=normalize((await call(req)).raw);if(proseIssue())throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED: '+proseIssue());
+  prose=normalize((await narrate(req)).raw);if(proseIssue())throw Error('LOCAL_REPEATED_PROSE_NOT_COMMITTED: '+proseIssue());
  }
  if(!prose||prose.length>40000||/<\/?npc_cutaway\b/i.test(prose))throw Error('LOCAL_PROSE_INVALID');
  const result=await finalizeNativeShadow(shadow,bound,input,req,{jobId:draft.jobId,replyId:draft.replyId,content:{text:prose},at:Date.now()});

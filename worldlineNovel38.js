@@ -1,3 +1,4 @@
+import {editor40,apply40} from './worldlineStyle40.js'
 import {show39} from './worldlineEntry39.js';
 import {makeWorldline,recordWorldlineTurn,updateWorldlineRegistry,WORLDLINE_SETTING_KEY} from './worldline.js';
 import {nativeSeedReview,initializeNativeShadow} from './worldRuntimeNativeBridgeLab.js';
@@ -202,7 +203,7 @@ async function add38(save,b){
  })
  return id
 }
-export async function new38(book,info,title,player,cast,scene,other,generation){
+export async function new38(book,info,title,player,cast,scene,other,generation,style=""){
  if(cast.length>8)throw Error('最多八位 NPC')
  const d=prepare(book,info,title,player,cast,scene,other)
  if(!info.recent.length)throw Error('請揀有正文的位置')
@@ -210,7 +211,7 @@ export async function new38(book,info,title,player,cast,scene,other,generation){
  if(generation)s.generation=structuredClone(generation)
  const lines=Array.from({length:info.cut},(_,i)=>book.titles.has(i)?'':book.line(i))
  const terms=[...new Set([...d.names,player,scene,other,...(book.terms||[]),'秘密','答應','決定','承諾','打算','拒絕','發現','靈力','師父','真相','突破','失蹤','懷疑','離開'])].filter(t=>t&&t.length<=50).slice(0,128)
- return add38(s,{version:38,key:s.native.key,lines,terms})
+ return add38(apply40(s,style),{version:38,key:s.native.key,lines,terms})
 }
 export async function import38(archive,book=null){
  const r=await restoreLocalPortableZip(archive)
@@ -294,8 +295,9 @@ function fromLab(text){
 export function mount38(getSave,canLeave,notice){
  const $=id=>document.getElementById('nl-'+id)
  const wrap=document.createElement('div')
- wrap.innerHTML='<details id="nl-panel"><summary>小說書架　·　從小說開局</summary><p class="muted">舊版 NovelLab 進度請先選配對 HTML，再選 ZIP。每次開局獨立保存，唔會覆蓋原有世界。全文留在本機，生成會傳送前文節錄及對話到已選模型。匯出 ZIP 包括入場前原文及私密紀錄。</p><div id="nl-list"></div><label>開啟小說 TXT、NovelLab 35–37 HTML 或書架 ZIP<input type="file" id="nl-file" accept=".txt,.html,.zip"></label><p id="nl-report" role="status"></p><div id="nl-editor" hidden><label>書名<input id="nl-title" maxlength="60"></label><div id="nl-picks"></div><label>章節（跳至章末）<select id="nl-ch"></select></label><label>在第幾句之後入場<input id="nl-cut" type="number" min="1"></label><p id="nl-preview"></p><label>玩家身份<input id="nl-role" maxlength="50"></label><label>其他人物（3 至 8 位，用頓號分隔）<input id="nl-cast"></label><label>入場地點<input id="nl-scene" maxlength="55"></label><label>另一個活動場景<input id="nl-other" maxlength="55"></label><p class="muted">人物同地點係按前文推算，請核對。引擎會安排個人活動。沿用目前模型設定。</p><button id="nl-create">建立獨立世界</button></div></details><div id="nl-session" hidden><button class="secondary" id="nl-back">返回原有世界</button><span class="muted">　小說模式 · 用【私密：字句】隱藏原字，或【公開：字句】解除。只遮蓋相同文字。</span></div>'
+ wrap.innerHTML='<details id="nl-panel"><summary>小說書架　·　從小說開局</summary><p class="muted">舊版 NovelLab 進度請先選配對 HTML，再選 ZIP。每次開局獨立保存，唔會覆蓋原有世界。全文留在本機，生成會傳送前文節錄及對話到已選模型。匯出 ZIP 包括入場前原文及私密紀錄。</p><div id="nl-list"></div><label>開啟小說 TXT、NovelLab 35–37 HTML 或書架 ZIP<input type="file" id="nl-file" accept=".txt,.html,.zip"></label><p id="nl-report" role="status"></p><div id="nl-editor" hidden><label>書名<input id="nl-title" maxlength="60"></label><div id="nl-picks"></div><label>章節（跳至章末）<select id="nl-ch"></select></label><label>在第幾句之後入場<input id="nl-cut" type="number" min="1"></label><p id="nl-preview"></p><label>玩家身份<input id="nl-role" maxlength="50"></label><label>其他人物（3 至 8 位，用頓號分隔）<input id="nl-cast"></label><label>入場地點<input id="nl-scene" maxlength="55"></label><label>另一個活動場景<input id="nl-other" maxlength="55"></label><p class="muted">人物同地點係按前文推算，請核對。引擎會安排個人活動。沿用目前模型設定。</p><div id="nl-style-new"></div><button id="nl-create">建立獨立世界</button></div></details><div id="nl-session" hidden><button class="secondary" id="nl-back">返回原有世界</button><span class="muted">　小說模式 · 用【私密：字句】隱藏原字，或【公開：字句】解除。只遮蓋相同文字。</span></div>'
  document.getElementById('game').prepend(wrap)
+ const style=editor40($('style-new'),'nl-style')
  if(slot38){
   $('session').hidden=false
   document.getElementById('import').hidden=true
@@ -346,6 +348,7 @@ export function mount38(getSave,canLeave,notice){
    $('title').value=f.name.replace(/\.[^.]*$/,'').slice(0,60)
    $('ch').replaceChildren(...book.chapters.map((c,i)=>new Option((i+1)+' · '+c.title,i)))
    $('cut').max=book.ends.length
+   style.reset()
    $('role').value='新來的旅人'
    select(book.chapters[1]?.start||Math.min(book.ends.length,100))
    show39(book,$('picks'),x=>{
@@ -371,7 +374,7 @@ export function mount38(getSave,canLeave,notice){
   $('create').disabled=true
   try{
    const player=$('role').value.trim(),cast=[...new Set($('cast').value.split(/[、，,\s]+/).filter(n=>n&&n!==player))]
-   const id=await new38(book,info,$('title').value,player,cast,$('scene').value.trim(),$('other').value.trim(),getSave().generation)
+   const id=await new38(book,info,$('title').value,player,cast,$('scene').value.trim(),$('other').value.trim(),getSave().generation,style.read())
    go38(id)
   }catch(e){msg(String(e));$('create').disabled=false}
  }
