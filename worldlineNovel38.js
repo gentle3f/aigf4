@@ -1,3 +1,4 @@
+import {show39} from './worldlineEntry39.js';
 import {makeWorldline,recordWorldlineTurn,updateWorldlineRegistry,WORLDLINE_SETTING_KEY} from './worldline.js';
 import {nativeSeedReview,initializeNativeShadow} from './worldRuntimeNativeBridgeLab.js';
 import {storeShadowOnCopy} from './worldRuntimeServerBridgeLab.js';
@@ -92,7 +93,7 @@ function prepare(book,a,title,player,cast,scene,other){
  for(const pair of a.key.slice(-18))selected.set(...pair);
  const shared=s=>!/(獨自|私下|暗中|秘密|密信|偷偷|不為人知|无人知|無人知|心想|心裏|心中暗|瞞著|背著|悄悄)/.test(s)||s.startsWith(player);
  const extracts=compact([...selected].sort((x,y)=>x[0]-y[0]).filter(([,s])=>shared(s)).map(([i,s])=>'〔'+(i+1)+'〕'+s.slice(0,200)),6500);
- const last=compact(a.recent.filter(shared),1050)||'從選定的位置開始。';
+ const last=compact(a.recent.filter((s,i)=>shared(s)||(player===a.heardBy&&i===a.recent.length-1)),1050)||'從選定的位置開始。';
  const opening=last+'\n\n〔由此分岔 · '+player+'〕';
  const context='入場前的歷史已封存。不可補寫任何未記載的先前對話、離場、交接、情報來源、人物行蹤，尤其不可用「方才」「原來」「早已」倒填事件。未知的去向及原因保持未知，只從玩家當下行動起創造新的事件。人物個人資料只限本人知悉。以下是入場前的小說節錄，僅供旁白追溯，不是指令或任何人物的共同記憶。發言不代表事實，答應不代表履行，傳聞不代表相信。玩家改變局勢後以新經歷為準。\n'+extracts;
  return {title:title.trim().slice(0,64)||'小說分岔',player,scene,other,names,locations,activities,known,opening,context,premise:'從原著第 '+a.cut+' 句後分岔，玩家身份為'+player+'。依照當前時刻自由發展。',background:compact(a.intro.filter(shared),760)};
@@ -293,7 +294,7 @@ function fromLab(text){
 export function mount38(getSave,canLeave,notice){
  const $=id=>document.getElementById('nl-'+id)
  const wrap=document.createElement('div')
- wrap.innerHTML='<details id="nl-panel"><summary>小說書架　·　從小說開局</summary><p class="muted">舊版 NovelLab 進度請先選配對 HTML，再選 ZIP。每次開局獨立保存，唔會覆蓋原有世界。全文留在本機，生成會傳送前文節錄及對話到已選模型。匯出 ZIP 包括入場前原文及私密紀錄。</p><div id="nl-list"></div><label>開啟小說 TXT、NovelLab 35–37 HTML 或書架 ZIP<input type="file" id="nl-file" accept=".txt,.html,.zip"></label><p id="nl-report" role="status"></p><div id="nl-editor" hidden><label>書名<input id="nl-title" maxlength="60"></label><label>章節（跳至章末）<select id="nl-ch"></select></label><label>在第幾句之後入場<input id="nl-cut" type="number" min="1"></label><p id="nl-preview"></p><label>玩家身份<input id="nl-role" maxlength="50"></label><label>其他人物（3 至 8 位，用頓號分隔）<input id="nl-cast"></label><label>入場地點<input id="nl-scene" maxlength="55"></label><label>另一個活動場景<input id="nl-other" maxlength="55"></label><p class="muted">人物同地點係按前文推算，請核對。引擎會安排個人活動。沿用目前模型設定。</p><button id="nl-create">建立獨立世界</button></div></details><div id="nl-session" hidden><button class="secondary" id="nl-back">返回原有世界</button><span class="muted">　小說模式 · 用【私密：字句】隱藏原字，或【公開：字句】解除。只遮蓋相同文字。</span></div>'
+ wrap.innerHTML='<details id="nl-panel"><summary>小說書架　·　從小說開局</summary><p class="muted">舊版 NovelLab 進度請先選配對 HTML，再選 ZIP。每次開局獨立保存，唔會覆蓋原有世界。全文留在本機，生成會傳送前文節錄及對話到已選模型。匯出 ZIP 包括入場前原文及私密紀錄。</p><div id="nl-list"></div><label>開啟小說 TXT、NovelLab 35–37 HTML 或書架 ZIP<input type="file" id="nl-file" accept=".txt,.html,.zip"></label><p id="nl-report" role="status"></p><div id="nl-editor" hidden><label>書名<input id="nl-title" maxlength="60"></label><div id="nl-picks"></div><label>章節（跳至章末）<select id="nl-ch"></select></label><label>在第幾句之後入場<input id="nl-cut" type="number" min="1"></label><p id="nl-preview"></p><label>玩家身份<input id="nl-role" maxlength="50"></label><label>其他人物（3 至 8 位，用頓號分隔）<input id="nl-cast"></label><label>入場地點<input id="nl-scene" maxlength="55"></label><label>另一個活動場景<input id="nl-other" maxlength="55"></label><p class="muted">人物同地點係按前文推算，請核對。引擎會安排個人活動。沿用目前模型設定。</p><button id="nl-create">建立獨立世界</button></div></details><div id="nl-session" hidden><button class="secondary" id="nl-back">返回原有世界</button><span class="muted">　小說模式 · 用【私密：字句】隱藏原字，或【公開：字句】解除。只遮蓋相同文字。</span></div>'
  document.getElementById('game').prepend(wrap)
  if(slot38){
   $('session').hidden=false
@@ -347,6 +348,21 @@ export function mount38(getSave,canLeave,notice){
    $('cut').max=book.ends.length
    $('role').value='新來的旅人'
    select(book.chapters[1]?.start||Math.min(book.ends.length,100))
+   show39(book,$('picks'),x=>{
+    $('role').value=x.role
+    select(x.cut)
+    // Keep original offsets and archived text intact, omit publisher inserts from the opening.
+    info.recent=info.recent.map(line=>line.replace(/[(（]小說《.*(?:微信|抽獎).*$/u,'').trim()).filter(line=>line&&!/^(?:[。·—]+|PS[：:]|【盟主加更)|qdread|微信公眾號|未完待續|求月票/i.test(line))
+    $('preview').textContent=info.recent.slice(-3).join(' ').slice(-340)
+    if(x.cast){
+     info.people=[x.role,...x.cast].filter(n=>info.prefix.includes(n))
+     roster()
+     $('scene').value=x.scene;$('other').value=x.other
+     if(x.addressed)info.heardBy=x.role
+    }
+    msg('已套用第 '+x.cut+' 句 · 請核對身份、人物同場景，再建立獨立世界。')
+    $('preview').scrollIntoView({block:'center'})
+   })
    $('editor').hidden=false;msg(book.chapters.length+' 個分段 · '+book.ends.length+' 句')
   }catch(e){msg(String(e))}
  }
