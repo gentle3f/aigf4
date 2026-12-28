@@ -1,3 +1,5 @@
+import {slot38,go38,bind38,mount38,withBook38,context38,protect38,checkReply38,import38} from './worldlineNovel38.js';
+let undo38:LocalSave|undefined,after38=-1;
 import {createLocalHarbor,validateLocalSave,startLocalTurn,completeLocalTurn,abandonLocalTurn,type LocalSave,type LocalNarrativeMode} from './worldRuntimeLocalR50.js';
 import {openLocalR50Store} from './worldRuntimeLocalStoreR50.js';
 import {readNativeShadow} from './worldRuntimeServerBridgeLab.js';
@@ -83,6 +85,7 @@ $('ensemble-save').onclick=async()=>{if(busy)return;try{if(relationInput().value
 $('ensemble-replace').onclick=async()=>{if(busy)return;try{if(candidateInput().value.trim())throw Error('請先保存或放棄群像草稿');const raw=relationInput().value;await lock(async()=>{await sync();checkEnsemble();const bible=replaceRelations(raw,save.native,save.bible),next=await validateLocalSave({...save,bible,revision:save.revision+1});await store.install(next,save.revision);save=next;resetEnsemble();await sync();status('人物關係已更新。');});}catch(e){status(String(e));}};
 
 function render(){
+ const back=$('nl-undo');if(back)back.hidden=busy||!undo38||save.revision!==after38||!!save.pending;
  const s=readNativeShadow(save.native.payload,save.native.key)!;
  $('state').textContent=(getWorldline(save.native.payload.appSettings[WORLDLINE_SETTING_KEY],save.native.key)?.title??'世界')+'｜接駁後 T'+s.snapshot.world.loop.lab.tick+'h　｜　自主引擎完成 '+s.accepted.length+' 回合';
  const story=$('story'),key=save.native.key,history=save.native.history,pending=save.pending?.id??'';
@@ -121,9 +124,17 @@ function resetView(){if(ensembleDialog().open)ensembleDialog().close();if(bibleD
 const confirmDraftLoss=()=>!((narrativeBaseline&&narrativeInput().value!==narrativeBaseline)||ensembleDirty()||bibleDirty()||draftDirty()||noteScopes.some(noteDirty)||(generationBaseline&&JSON.stringify(generationInputs())!==generationBaseline))||confirm('旁白設定尚未儲存，是否放棄修改？');
 async function sync(){const row=await store.read();if(!row)throw Error('LOCAL_SAVE_MISSING');save=await validateLocalSave(row.save);await loadMedia(save.mediaId);render();$('previous').hidden=!(await store.previous())||busy||!!save.pending;return row;}
 async function init(){
- store=await openLocalR50Store();const old=await store.read();
+ store=await openLocalR50Store(slot38);const old=await store.read();
+ if(slot38){if(!old){status('找不到這個本機小說存檔。');const back=document.createElement('button');back.textContent='返回原有世界';back.onclick=()=>go38();$('status').after(back);return;}await bind38(old.save);}
  if(!old){try{await store.install(await createLocalHarbor(),null);}catch(e){if(!await store.read())throw e;}}
- await sync();$('auth').hidden=true;$('game').hidden=false;
+ await sync();mount38(()=>save,()=>!busy&&!save.pending&&confirmDraftLoss()&&(!$<HTMLTextAreaElement>('player').value.trim()||confirm('放棄未送出嘅輸入？')),status);
+ if(slot38){
+ const undo=document.createElement('button');undo.textContent='退回上一回合';undo.className='secondary';$('nl-session').append(undo);
+ undo.onclick=async()=>{if(busy||!undo38||!confirmDraftLoss()||!confirm('退回最近一回合？已付費用會保留。'))return;
+ try{await lock(async()=>{await sync();if(!undo38||save.revision!==after38||save.pending)throw Error('進度或設定已變更，不能退回');
+ const prior=await validateLocalSave({...undo38,revision:save.revision+1,spentUSD:save.spentUSD,spentDiem:save.spentDiem,unknownCharges:save.unknownCharges});
+ await store.install(prior,save.revision);undo38=undefined;await sync();status('已退回上一回合。')})}catch(e){status(String(e))}};undo.id='nl-undo';undo.hidden=true;}
+ $('auth').hidden=true;$('game').hidden=false;
  status(save.pending?'上次未完成回合仍保留，可能已收費。可手動放棄後再輸入，不會自動重送。':'本機故事已載入。');
 }
 const lock=async<T>(fn:()=>Promise<T>):Promise<T>=>{if(!navigator.locks)throw Error('瀏覽器不支援本機回合鎖');return navigator.locks.request('aigf-r50-local-game',{ifAvailable:true},async l=>{if(!l)throw Error('另一個分頁正在處理回合');return fn();});};
@@ -138,19 +149,20 @@ async function groupSchemaCapability(model:string){
  }catch{return false;}
 }
 async function direct(req:PilotRequest){
+ if(slot38)req=protect38(save,req) as PilotRequest;
  // Synchronous authenticated proxy only; no queue parameter, no VPS or cloud RPC.
  const r=await fetch('/api/venice-chat',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...req,...(req.model===LOCAL_DEFAULT_MODEL?{reasoning_effort:undefined}:{}),stream:false}),signal:AbortSignal.timeout(240000)});
  if(r.status===429){const h=r.headers.get('Retry-After');const delay=h&&/^\d{1,6}$/.test(h)?'（服務商建議 '+h+' 秒後再試）':'';throw Error('模型服務暫時限制請求 HTTP 429'+delay+'，本輪保留，不會自動重送');}
  if(!r.ok)throw Error('模型請求失敗 HTTP '+r.status);
  const j=await r.json(),choice=j.choices?.[0],raw=choice?.message?.content,cost=j.cost;
  if(j.model!==req.model||choice?.finish_reason!=='stop'||typeof raw!=='string'||!raw.trim()||!cost||![cost.usd,cost.diem].every(x=>Number.isFinite(x)&&x>=0))throw Error('模型回覆未完整或費用未確認，本輪不會提交');
- return {raw,usd:cost.usd as number,diem:cost.diem as number};
+ if(slot38){try{checkReply38(save,raw)}catch(e){if(save.pending)await store.receipt(save.pending.id,cost);throw e;}}return {raw,usd:cost.usd as number,diem:cost.diem as number};
 }
 $<HTMLFormElement>('login').onsubmit=async e=>{e.preventDefault();try{const password=$<HTMLInputElement>('password');const r=await fetch('/api/unlock',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:password.value})});password.value='';if(!r.ok)throw Error('網站密碼不正確');await init();}catch(e){status(String(e));}};
 $('send').onclick=async()=>{if(busy)return;const player=$<HTMLTextAreaElement>('player'),text=player.value.trim();if(!text)return;busy=true;render();try{
- await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
- const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='group-dialogue'?'多人對話將分開生成各角色的反應（最多三次模型請求），避免互相讀取私人記憶。是否繼續？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary(),undefined,groupSchemaCapability);
- await store.install(next,pending.revision);save=next;player.value='';status('已保存本機故事及世界狀態。');});
+ await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const evidence=context38(save,text);const base=save,pending=startLocalTurn(base,text);await store.install(pending,base.revision);save=pending;render();status('正在即時生成小說…');
+ const next=await completeLocalTurn(pending,async req=>{status('正在向 '+req.model+' 請求生成…');return direct(req);},phase=>window.confirm(phase==='memory'?'整理較舊的故事記憶需額外一次模型請求，是否整理？取消仍可繼續本輪小說。':phase==='rewrite'?'候選小說出現重複或人物連貫性問題，未提交。是否額外請求一次重新生成？':phase==='group-dialogue'?'多人對話將分開生成各角色的反應（最多三次模型請求），避免互相讀取私人記憶。是否繼續？':phase==='split-scene'?'本輪有新完成的 NPC 事件。是否額外生成一個獨立鏡頭？取消則使用單次生成。':phase==='split-rewrite'?'獨立 NPC 鏡頭出現問題，未提交。是否額外請求一次修正？':'本輪有額外世界準備請求（'+phase+'），是否繼續？'),async cost=>{await store.receipt(pending.pending!.id,cost);},getSitePrimary(),undefined,groupSchemaCapability,evidence);
+ await store.install(next,pending.revision);if(slot38){undo38=base;after38=next.revision;}save=next;player.value='';status('已保存本機故事及世界狀態。');});
  }catch(e){status(String(e)+'。未確認的回合不會自動重試。');}finally{busy=false;try{await sync();}catch(e){status(String(e));}}};
 $('discard').onclick=async()=>{if(busy||!confirm('放棄未完成回合？模型可能已收費。已接受的故事不受影響。'))return;try{await lock(async()=>{const row=await sync();const next=abandonLocalTurn(row.save,row.known);await store.install(next,row.save.revision);$<HTMLTextAreaElement>('player').value=row.save.pending?.player??'';await sync();status('已放棄未完成回合，未推進世界時間。');});}catch(e){status(String(e));}};
 $('save-fixed').onclick=async()=>{const fixed=$<HTMLTextAreaElement>('fixed').value;try{await lock(async()=>{await sync();if(save.pending)throw Error('尚有未完成回合');await store.install({...save,fixed,revision:save.revision+1},save.revision);fixedBaseline=fixed;await sync();status('已保存寫作設定。');});}catch(e){status(String(e));}};
@@ -178,7 +190,7 @@ $('generation-save').onclick=async()=>{if(busy)return;try{const value=generation
 $('generation-refresh').onclick=async()=>{if(busy)return;const button=$<HTMLButtonElement>('generation-refresh');button.disabled=true;try{const models=await listVeniceTextModels(true);for(const m of models)generationOption(m.id);status('已載入 '+models.length+' 個模型選項。');}catch(e){status('無法讀取模型清單：'+String(e));}finally{button.disabled=busy||!!save.pending;}};
 window.addEventListener('storage',e=>{if(e.key===CHAT_MODEL_SETTINGS_STORAGE_KEY&&save)renderGeneration();});
 window.addEventListener('focus',()=>{if(save)renderGeneration();});
-$('export').onclick=async()=>{if(busy)return;busy=true;render();try{await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const media=await store.readMedia(save.mediaId);const zip=await createLocalPortableZip(save,media,(done,total)=>status('正在打包本機備份 '+done+'/'+total));const u=URL.createObjectURL(zip);const a=document.createElement('a');a.href=u;a.download='worldline-local-'+Date.now()+'.zip';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);status('已建立完整本機 ZIP 備份（'+media.length+' 個媒體檔案）。');});}catch(e){status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
+$('export').onclick=async()=>{if(busy)return;busy=true;render();try{await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合再匯出');const media=await store.readMedia(save.mediaId);const zip=await createLocalPortableZip(withBook38(save),media,(done,total)=>status('正在打包本機備份 '+done+'/'+total));const u=URL.createObjectURL(zip);const a=document.createElement('a');a.href=u;a.download='worldline-local-'+Date.now()+'.zip';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);status('已建立完整本機 ZIP 備份（'+media.length+' 個媒體檔案）。');});}catch(e){status(String(e));}finally{busy=false;await sync().catch(e=>status(String(e)));}};
 $('import').onclick=()=>$<HTMLInputElement>('file').click();
 
 const hideImport=()=>{archive=undefined;archiveReader=undefined;$('import-preview').hidden=true;};
@@ -188,10 +200,10 @@ function importSummary(){
  $('import-summary').textContent=entry?entry.title+'｜'+entry.count+' 條原有訊息。只複製所選故事；會讀取所選故事引用的 ZIP 內圖片及附件。建立 NPC 未來計劃需一次模型請求（只傳送相關世界設定及近期文字）。原始 ZIP 和正式存檔不會改動。':'請選擇有效世界';
 }
 $('import-world').onchange=importSummary;
-$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy)return;hideImport();busy=true;render();try{
+$<HTMLInputElement>('file').onchange=async()=>{const input=$<HTMLInputElement>('file'),file=input.files?.[0];input.value='';if(!file||busy||slot38)return;hideImport();busy=true;render();try{
  if(file.name.toLowerCase().endsWith('.zip')){
   status('正在分段讀取 ZIP 內的故事資料（'+(file.size/1048576).toFixed(1)+' MiB）…');
-  archiveReader=await openNativeArchive(file);archive=archiveReader.raw;
+  archiveReader=await openNativeArchive(file);archive=archiveReader.raw;if((archive as any)?.save?.novel38){if(!confirmDraftLoss()||!confirm('將呢個備份加入獨立小說書架？')){hideImport();return;}const id=await import38(archiveReader);go38(id);return;}
   if(isPortableLocalArchive(archive)){const reader=archiveReader;if(!confirmDraftLoss()||!confirm('還原完整本機 ZIP？包括自主世界進度、圖片及附件，不會重新生成或收費。')){hideImport();return;}await lock(async()=>{await sync();if(save.pending)throw Error('請先處理未完成回合');const restored=await restoreLocalPortableZip(reader,(done,total)=>status('還原媒體 '+done+'/'+total));const id=restored.media.length?crypto.randomUUID():undefined;await store.replaceFromImport({...restored.save,revision:save.revision+1,...(id?{mediaId:id}:{})},save.revision,id?restored.media:undefined);resetView();hideImport();status('完整本機備份已還原，無模型請求。');});return;}
   const rows=listNativeImports(archive);if(!rows.length)throw Error('ZIP 沒有可匯入的世界線');
   const select=$<HTMLSelectElement>('import-world');select.replaceChildren();for(const row of rows){const opt=document.createElement('option');opt.value=row.key;opt.textContent=row.title+'（'+row.count+' 條訊息）'+(row.paused?'・暫停':'');select.append(opt);}

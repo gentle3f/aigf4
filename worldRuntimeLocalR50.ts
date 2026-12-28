@@ -60,7 +60,7 @@ export const startLocalTurn=(s:LocalSave,player:string):LocalSave=>{
  if(s.pending||!player.trim()||player.length>6000)throw Error('LOCAL_TURN_INVALID');
  return {...s,revision:s.revision+1,pending:{id:crypto.randomUUID(),player:player.trim(),startedAt:Date.now()}};
 };
-export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string,sceneMode:'legacy'|'focused'|'split'=s.narrativeMode==='experimental'?'split':'legacy',schemaCapability?:(model:string)=>boolean|Promise<boolean>):Promise<LocalSave>{
+export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(phase:string)=>boolean|Promise<boolean>,onReceipt:(cost:Result)=>Promise<void>|void=()=>{},sitePrimary?:string,sceneMode:'legacy'|'focused'|'split'=s.narrativeMode==='experimental'?'split':'legacy',schemaCapability?:(model:string)=>boolean|Promise<boolean>,novelContext=""):Promise<LocalSave>{
  await validateLocalSave(s);const p=s.pending;if(!p)throw Error('LOCAL_TURN_MISSING');
  const generation=resolveLocalGeneration(s.generation,sitePrimary,s.archivePrimary);
  let n=s.native;const shadow=readNativeShadow(n.payload,n.key)!,w=getWorldline(n.payload.appSettings[WORLDLINE_SETTING_KEY],n.key)!;
@@ -89,7 +89,7 @@ export async function completeLocalTurn(s:LocalSave,generate:Generate,approve:(p
  const sceneTitle=shadow.snapshot.meta.scenes.find(x=>x.id===action.scene)?.title??w.location;
  const sceneBible=sceneMode==='focused'?compileSceneBible(n,s.bible,p.player,sceneTitle,projected?sceneDelta(projected.s,projected.prep).map(e=>e.actor):[],restOnly(p.player)):compileLocalBible(n,s.bible,p.player,sceneTitle+' '+freshActors);
  const identity=compileAnchors(anchors,p.player+' '+sceneTitle+' '+freshActors,n.history.slice(-4).map(m=>String((m.content as {text?:string})?.text??'')).join('\n'));
- const variable=[buildWorldlineVariablePrompt(w),identity,compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),sceneBible,compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
+ const variable=[novelContext,buildWorldlineVariablePrompt(w),identity,compileWorldLedger(n.payload.appSettings[WORLD_LEDGER_KEY],n.key,sources,p.player,10000,w.canonArchived),sceneBible,compilePlayerPace(sources,p.player),formatDirector(readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key))].filter(Boolean).join('\n\n');
  const director=readDirector({getItem:k=>n.payload.appSettings[k]??null,setItem:()=>{},removeItem:()=>{}},n.key);
  const cutaways=sceneMode==='split'&&projected&&s.fixed===LOCAL_FIXED&&!director.standing&&!director.next?selectCutaway(projected.s,projected.prep,p.player):[];
  const split=cutaways.length>0&&await approve('split-scene');
